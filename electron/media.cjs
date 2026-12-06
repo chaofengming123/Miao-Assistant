@@ -1,0 +1,6 @@
+function imageUrl(value){try{const u=new URL(value);return u.protocol==='https:'&&['mihoyo.com','hycdn.cn','hoyoverse.com','hypergryph.com','prts.wiki','patchwiki.biligame.com'].some(d=>u.hostname===d||u.hostname.endsWith('.'+d))?u.href:'';}catch{return '';}}
+function images(html){return [...String(html).matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)].map(m=>({url:imageUrl(m[1].replaceAll('&amp;','&')),at:m.index})).filter(m=>m.url);}
+function eventImage(article,title){const list=images(article.html),at=String(article.html).indexOf(title);if(at>=0){const before=list.filter(i=>i.at<at).at(-1),after=list.find(i=>i.at>=at);if(before&&at-before.at<1600)return before.url;if(after&&after.at-at<3000)return after.url;}return list[0]?.url||imageUrl(article.image)||'';}
+function isBannerEvent(e){if(e.kind==='banner')return true;if(/签到|登录|登陆|赠送/.test(e.name))return false;return /祈愿|跃迁|寻访|卡池|武器申领|武器招募|调频/.test(e.name);}
+function portraitFor(items,name){const aliases=name.replace(/[•·]/g,'').split('（')[0];const a=items.find(a=>a.title.replace(/[•·]/g,'').includes(aliases)&&/角色|干员|人物/.test(a.title));return a?images(a.html)[0]?.url||'':'';}
+module.exports={imageUrl,images,eventImage,isBannerEvent,portraitFor};

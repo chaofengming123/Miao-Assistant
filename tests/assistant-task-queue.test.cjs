@@ -1,0 +1,106 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {readTaskQueue, saveTaskQueue, taskQueueView} = require('../electron/assistant-task-queue.cjs');
+const {maaStageRewards, maaRewardCatalog} = require('../electron/assistant-rewards.cjs');
+
+function fixture(t, id) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'desk-native-queue-'));
+  t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const exe = path.join(root, 'Assistant.exe');
+  fs.writeFileSync(exe, '');
+  const write = (relative, value) => {
+    const file = path.join(root, relative);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, JSON.stringify(value));
+    return () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  };
+  return {exe, write, read: () => readTaskQueue({id, path: exe})};
+}
+
+test('保存 MAA 队列时按行重排、添加和移除任务，保留其他方案与原设置', t => {
+  const {write, read} = fixture(t, 'arknights');
+  const start = {$type: 'StartUpTask', TaskType: 'StartUp', IsEnable: true};
+  const farm = {$type: 'FightTask', TaskType: 'Fight', Name: '材料', StagePlan: ['1-7'], UseWeeklySchedule: true};
+  const original = [start, {$type: 'RecruitTask', TaskType: 'Recruit'}, farm];
+  const saved = write('config/gui.new.json', {Current: '默认', Configurations: {
+    默认: {TaskQueue: original, TaskSelectedIndex: 2}, 备用: {TaskQueue: original}
+  }});
+  const q = read();
+  const changed = saveTaskQueue(q, {revision: q.revision, scope: '默认', rows: [
+    {key: '2', enabled: true}, {key: '0', enabled: true}, {type: 'Fight', name: '新关卡', enabled: false}
+  ]});
+  assert.equal(changed.addedFight, '2');
+  assert.equal(changed.keyMap['2'], '0');
+  const {默认: main, 备用: backup} = saved().Configurations;
+  assert.equal(main.TaskSelectedIndex, 0);
+  assert.deepEqual(main.TaskQueue, [farm, start, {$type: 'FightTask', TaskType: 'Fight', Name: '新关卡', IsEnable: false}]);
+  assert.deepEqual(backup.TaskQueue, original);
+  assert.throws(() => saveTaskQueue(read(), {revision: q.revision, scope: '默认', rows: []}), /重新读取/);
+});
+
+test('MaaEnd 队列按实例保存，兼容控制器并保留前置任务、选项和其他实例', t => {
+  const {write, read} = fixture(t, 'endfield');
+  write('interface.json', {pretask: {name: 'Launch', label: '启动游戏', controller: ['PC']}, task: [
+    {name: 'Farm', label: '刷体力', controller: ['PC']}, {name: 'Visit', label: '访问好友'},
+    {name: 'PhoneOnly', label: '手机任务', controller: ['ADB']}
+  ]});
+  const launch = {id: 'launch', taskName: '__MXU_PRETASK__Launch', enabled: true};
+  const daily = {id: 'farm', taskName: 'Farm', enabled: true, enabledByController: {PC: true, ADB: false},
+    optionValues: {Stage: {type: 'select', caseName: 'A'}}};
+  const backup = {id: 'backup', name: '备用', controllerName: 'ADB', tasks: [daily]};
+  const saved = write('config/mxu-MaaEnd.json', {lastActiveInstanceId: 'backup', instances: [backup, {
+    id: 'edit', name: '快速日常', controllerName: 'PC', tasks: [launch, {id: 'old', taskName: 'Visit'}, daily],
+    preActions: [{id: 'pre'}]
+  }]});
+  const q = read();
+  const scope = taskQueueView(q).scopes.find(item => item.id === 'edit');
+  assert.equal(scope.rows[0].label, '启动游戏');
+  assert.equal(scope.choices.some(item => item.type === 'PhoneOnly'), false);
+  saveTaskQueue(q, {revision: q.revision, scope: 'edit', rows: [
+    {key: 'farm', enabled: false}, {type: 'Visit', name: '会客', enabled: true}, {key: 'launch', enabled: true}
+  ]});
+  const {instances, lastActiveInstanceId} = saved();
+  assert.equal(lastActiveInstanceId, 'backup');
+  assert.deepEqual(instances[0], backup);
+  assert.deepEqual(instances[1].preActions, [{id: 'pre'}]);
+  assert.deepEqual(instances[1].tasks[0], launch);
+  assert.deepEqual(instances[1].tasks[1].optionValues, daily.optionValues);
+  assert.equal(instances[1].tasks[1].enabled, false);
+  assert.deepEqual(instances[1].tasks[1].enabledByController, {PC: false, ADB: false});
+  assert.equal(instances[1].tasks[2].customName, '会客');
+  assert.notEqual(instances[1].tasks[2].id, 'old');
+});
+
+test('MAA 奖励解析用道具索引转换掉落，区分主要和额外奖励并保留理智消耗', t => {
+  const {exe, write} = fixture(t, 'arknights');
+  write('resource/stages.json', [{code: '1-7', apCost: 6, dropInfos: [
+    {itemId: 'a', dropType: 'NORMAL_DROP'}, {itemId: 'b', dropType: 'EXTRA_DROP'}, {itemId: 'missing', dropType: 'EXTRA_DROP'}
+  ]}]);
+  write('resource/item_index.json', {a: {name: '固源岩'}, b: {name: '基础作战记录'}});
+  const [main, current, missing] = maaStageRewards(exe, 'Official', ['1-7', '', 'ZZ-0']);
+  assert.equal(main.cost, '6 理智');
+  assert.deepEqual(main.groups, [{label: '主要掉落', names: ['固源岩']}, {label: '额外掉落', names: ['基础作战记录']}]);
+  assert.match(current.note, /游戏中确定/);
+  assert.match(missing.note, /未列出/);
+});
+
+test('MAA 目录按活动时区区分当前关卡，补全同活动的本地关卡并列出常驻', t => {
+  const {exe, write} = fixture(t, 'arknights');
+  const stage = (code, stageId) => ({code, stageId, apCost: 12, dropInfos: [{dropType: 'NORMAL_DROP', itemId: 'a'}]});
+  write('resource/stages.json', [stage('DS-7', 'act_ds_07'), stage('DS-1', 'act_ds_01'), stage('OS-7', 'act_os_07'), stage('CA-5', 'wk_fly_5')]);
+  write('resource/item_index.json', {a: {name: '固源岩'}});
+  write('cache/gui/StageActivityV2.json', {Official: {sideStoryStage: {
+    DS: {Activity: {UtcStartTime: '2026/12/02 12:00:00', UtcExpireTime: '2026/12/16 03:59:59', TimeZone: 8, StageName: '星星不愿入睡'}, Stages: [{Value: 'DS-7', Drop: 'a'}]},
+    OS: {Activity: {UtcStartTime: '2026/11/22 04:00:00', UtcExpireTime: '2026/12/02 03:59:59', TimeZone: 8}, Stages: [{Value: 'OS-7'}]}
+  }}});
+  assert.equal(maaRewardCatalog(exe, 'Bilibili', Date.parse('2026-12-02T03:59:59Z')).rows.some(row => row.category === 'events'), false);
+  const {rows} = maaRewardCatalog(exe, 'Bilibili', Date.parse('2026-12-02T04:00:00Z'));
+  assert.deepEqual(rows.filter(row => row.category === 'events').map(row => row.code), ['DS-7', 'DS-1']);
+  assert.equal(rows.find(row => row.code === 'DS-1').group, '星星不愿入睡');
+  assert.equal(rows.find(row => row.code === 'OS-7').category, 'other');
+  assert.equal(rows.find(row => row.code === 'CA-5').category, 'weekly');
+  assert.deepEqual(rows.find(row => row.code === 'Annihilation').groups[0].names, ['合成玉']);
+});

@@ -1,0 +1,141 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');const {defaults,dailyKey}=require('../electron/domain.cjs');const {Queue}=require('../electron/queue-v2.cjs');const {parseArticle,OfficialSync}=require('../electron/official-events.cjs');
+const settle=()=>new Promise(r=>setTimeout(r,15));
+function maaLine(message, at=Date.now()) {
+  const local = new Date(at - new Date(at).getTimezoneOffset() * 60000);
+  const time = local.toISOString().slice(0,-1).replace('T',' ');
+  return `[${time}][INF][TaskQueueViewModel] <2> ${message}\n`;
+}
+function fixture(t){const state=defaults();state.games.forEach(g=>g.verifiedFingerprint='ok');const store={state,save(){}};const launched=[],closed=[],triggered=[],runtime={};const api={inspect:async()=>({fingerprint:'ok',gamePath:'game.exe',issues:[],capabilities:{launch:true}}),conflictingProcesses:async()=>[],launch:async c=>{launched.push(c.id);return {pid:launched.length};},trigger:async c=>{triggered.push({game:c.id,profile:c.profile});return {clicked:true,name:c.id==='starrail'?'完整运行':'开始任务'};},queryRuntime:async c=>runtime[c.id]||{known:true,present:false},closeAssistant:async c=>{closed.push(c.id);return {closed:true};},logOffsets:()=>({}),readNewLogs:()=>''};const q=new Queue(store,api);t?.after(()=>q.dispose());return {state,store,api,q,launched,closed,triggered,runtime};}
+async function complete(f,id){const r=f.q.activeRuns.find(r=>r.game===id);f.runtime[id]={known:true,present:true,pids:[123]};await f.q.poll(r.id);f.runtime[id]={known:true,present:false};await f.q.poll(r.id);await f.q.poll(r.id);await settle();}
+test('日常完成事件按游戏独立触发，跳过旧日志、手动结案和关闭失败',async t=>{
+  const f=fixture(t), completed=[];
+  f.q.on('daily-completed',run=>completed.push(run.game));
+  f.q.enqueue(['arknights','endfield']);await settle();
+  const maa=f.q.activeRuns.find(run=>run.game==='arknights');
+  f.api.readNewLogs=()=>maaLine('任务已全部完成！',Date.now()-3600000);
+  await f.q.poll(maa.id);assert.deepEqual(completed,[]);
+  f.api.readNewLogs=()=>maaLine('任务已全部完成！');
+  await f.q.poll(maa.id);await f.q.poll(maa.id);
+  assert.deepEqual(completed,['arknights']);
+  f.api.closeAssistant=async()=>({closed:false});await complete(f,'endfield');
+  assert.deepEqual(completed,['arknights']);
+  f.api.closeAssistant=async()=>({closed:true});await f.q.retryCleanup(f.q.run.id);
+  assert.deepEqual(completed,['arknights','endfield']);
+  f.q.enqueue(['endfield']);await settle();
+  f.q.resolve({status:'success',dailyStatus:'done',operationsEnded:true,runId:f.q.run.id});
+  assert.deepEqual(completed,['arknights','endfield']);
+});
+test('MAA 与前台游戏并行，三个前台游戏保持顺序',async t=>{const f=fixture(t);f.q.enqueue(['genshin','arknights','starrail','endfield']);await settle();assert.deepEqual([...f.launched].sort(),['arknights','genshin']);assert.equal(f.q.activeRuns.length,2);await complete(f,'genshin');assert.deepEqual(f.launched.filter(g=>g!=='arknights'),['genshin','starrail']);assert.ok(f.launched.includes('arknights'));assert.equal(f.state.queue.background,f.q.activeRuns.find(r=>r.game==='arknights').id);});
+test('MAA 在顺序后方也能使用独立后台通道',async t=>{const f=fixture(t);f.q.enqueue(['genshin','starrail','endfield','arknights']);await settle();assert.deepEqual([...f.launched].sort(),['arknights','genshin']);assert.equal(f.state.queue.pending[0].game,'starrail');});
+test('两个通道分别防止重复点击',async t=>{const f=fixture(t);f.q.enqueue(['genshin','arknights']);await settle();const result=f.q.enqueue(['genshin','arknights']);assert.equal(result.duplicates.length,2);assert.equal(f.state.runs.length,2);});
+test('MAA 打开后仅沿用自动执行，不发送额外点击',async t=>{const f=fixture(t);f.api.trigger=async c=>({clicked:true,automatic:true});f.q.enqueue(['arknights']);await settle();assert.deepEqual(f.launched,['arknights']);assert.equal(f.q.run.triggered,true);});
+test('助手更新后自动复查通过，MAA 与三月七正常启动并保存新确认', async t => {
+  const f = fixture(t);
+  f.api.inspect = async () => ({
+    fingerprint:'new-version', version:'6.22.0', gamePath:'game.exe',
+    issues:[], capabilities:{launch:true}
+  });
+  f.q.enqueue(['arknights','starrail']);
+  await settle();
+  assert.deepEqual([...f.launched].sort(), ['arknights','starrail']);
+  assert.equal(f.state.queue.paused, false);
+  for (const id of ['arknights','starrail']) {
+    const game = f.state.games.find(g => g.id === id);
+    assert.equal(game.verifiedFingerprint, 'new-version');
+    assert.equal(game.versionDetected, '6.22.0');
+  }
+});
+test('MAA 配置检查失败按暂停设置处理，其他游戏可继续', async t => {
+  const f = fixture(t);
+  f.api.inspect = async c => ({
+    fingerprint:'new-version', gamePath:'game.exe',
+    issues:c.id === 'arknights' ? ['MAA 未开启启动后自动执行'] : [],
+    capabilities:{launch:true}
+  });
+  f.q.enqueue(['genshin','arknights','starrail']);
+  await settle();
+  assert.equal(f.state.runs.find(r => r.game === 'arknights').status, 'failed');
+  assert.equal(f.state.games.find(g => g.id === 'arknights').verifiedFingerprint, 'ok');
+  await complete(f, 'genshin');
+  assert.deepEqual(f.launched, ['genshin','starrail']);
+  assert.equal(f.state.queue.paused, false);
+});
+test('三月七固定为 GUI 完整运行，覆盖旧命令行任务名',async t=>{const f=fixture(t);f.state.games.find(g=>g.id==='starrail').profile='daily';f.q.enqueue(['starrail']);await settle();assert.deepEqual(f.triggered,[{game:'starrail',profile:'完整运行'}]);});
+test('MaaEnd 打开后触发开始任务',async t=>{const f=fixture(t);f.q.enqueue(['endfield']);await settle();assert.equal(f.triggered[0].game,'endfield');});
+test('没有观察到游戏启动，进程不存在不能判定完成',async t=>{const f=fixture(t);f.q.enqueue(['genshin']);await settle();for(let i=0;i<4;i++)await f.q.poll(f.q.run.id);assert.equal(f.closed.length,0);assert.equal(f.state.runs[0].ended,null);assert.equal(Object.keys(f.state.daily).length,0);});
+test('本轮游戏启动后连续两次退出，先关闭助手再确认今日完成',async t=>{const f=fixture(t);f.q.enqueue(['genshin']);await settle();await complete(f,'genshin');assert.deepEqual(f.closed,['genshin']);assert.equal(f.state.runs[0].status,'success');assert.equal(f.state.daily[dailyKey(f.state.games[0])].status,'done');assert.match(f.state.runs[0].source,/用户指定完成规则/);});
+test('一次临时进程消失不会完成任务',async t=>{const f=fixture(t);f.q.enqueue(['genshin']);await settle();const r=f.q.run;f.runtime.genshin={known:true,present:true};await f.q.poll(r.id);f.runtime.genshin={known:true,present:false};await f.q.poll(r.id);f.runtime.genshin={known:true,present:true};await f.q.poll(r.id);assert.equal(f.closed.length,0);assert.equal(r.status,'running');});
+test('MAA 仅用本轮整轮日志确认完成，历史与单项完成均不计入', async t => {
+  const f=fixture(t);
+  f.api.queryRuntime=async()=>{throw new Error('不应读取模拟器状态');};
+  f.q.enqueue(['arknights']);
+  await settle();
+  const run=f.q.run;
+  f.api.readNewLogs=()=>maaLine('任务已全部完成！', Date.parse(run.started)-1000)
+    + maaLine('LinkStart Enter') + maaLine('完成任务: 领取奖励');
+  await f.q.poll(run.id);
+  assert.equal(run.status,'running');
+  assert.equal(Object.keys(f.state.daily).length,0);
+  f.api.readNewLogs=()=>maaLine('任务已全部完成！');
+  await f.q.poll(run.id);
+  assert.equal(run.status,'success');
+  assert.equal(f.state.daily[dailyKey(run.config)].status,'done');
+  assert.deepEqual(f.closed,[]);
+});
+test('MAA 整轮报错或停止不会确认今日完成', async t => {
+  for(const [message, expected] of [['任务已结束，以下任务出现错误:', 'failed'], ['已停止', 'stopped']]){
+    const f=fixture(t);
+    f.q.enqueue(['arknights']);
+    await settle();
+    const run=f.q.run;
+    f.api.readNewLogs=()=>maaLine(message);
+    await f.q.poll(run.id);
+    assert.equal(run.status,expected);
+    assert.equal(Object.keys(f.state.daily).length,0);
+    assert.equal(f.state.queue.background,null);
+  }
+});
+test('关闭助手未确认，不标记完成，不启动下一前台游戏',async t=>{const f=fixture(t);f.api.closeAssistant=async()=>{throw new Error('Access denied');};f.q.enqueue(['genshin','starrail']);await settle();await complete(f,'genshin');assert.equal(f.q.run.status,'unknown');assert.equal(f.state.queue.paused,true);assert.deepEqual(f.launched,['genshin']);assert.equal(Object.keys(f.state.daily).length,0);});
+test('MAA 完成不会误释放前台通道',async t=>{const f=fixture(t);f.q.enqueue(['genshin','arknights','starrail']);await settle();const fg=f.state.queue.active;f.api.readNewLogs=()=>maaLine('任务已全部完成！');await f.q.poll(f.state.queue.background);assert.equal(f.state.queue.active,fg);assert.equal(f.state.queue.background,null);assert.deepEqual([...f.launched].sort(),['arknights','genshin']);});
+test('当前结束后暂停：两个通道继续完成，不再启动新任务',async t=>{const f=fixture(t);f.q.enqueue(['genshin','arknights','starrail']);await settle();f.q.pauseAfter();await complete(f,'genshin');assert.equal(f.state.queue.paused,true);assert.deepEqual([...f.launched].sort(),['arknights','genshin']);assert.ok(f.state.queue.background);});
+test('重启恢复两个通道均为待确认，不自动重跑',async t=>{const f=fixture(t);f.q.enqueue(['genshin','arknights']);await settle();f.q.dispose();const recovered=new Queue(f.store,f.api);t.after(()=>recovered.dispose());assert.equal(recovered.activeRuns.length,2);assert.ok(recovered.activeRuns.every(r=>r.status==='unknown'));recovered.pump();await settle();assert.equal(f.launched.length,2);});
+test('后台任务可以单独核对，不改变前台执行',async t=>{const f=fixture(t);f.q.enqueue(['genshin','arknights']);await settle();const foreground=f.state.queue.active,background=f.state.queue.background;f.q.resolve({runId:background,status:'stopped',operationsEnded:true});assert.equal(f.state.queue.active,foreground);assert.equal(f.state.queue.background,null);});
+test('开始按钮未找到时暂停，绝不盲目继续',async t=>{const f=fixture(t);f.api.trigger=async()=>{throw new Error('未找到开始任务');};f.q.enqueue(['endfield','starrail']);await settle();assert.equal(f.q.run.status,'unknown');assert.equal(f.state.queue.paused,true);assert.deepEqual(f.launched,['endfield']);});
+test('跨游戏日退出不自动计入新的游戏日',async t=>{const f=fixture(t);f.q.enqueue(['genshin']);await settle();f.q.run.day='2000-01-01';await complete(f,'genshin');assert.equal(Object.keys(f.state.daily).length,0);assert.match(f.state.runs[0].dayWarning,/游戏日/);});
+const article=(html,title='限时活动公告')=>({title,html,published:'2026-10-24',source:'https://ak.hypergryph.com/news/test'});
+test('官网活动和兑换截止分开提取',()=>{const p=parseArticle(article('一、限时活动\n活动时间：\n11月1日 12:00 - 11月22日 03:59\n商店兑换时间：\n11月1日 12:00 - 11月29日 03:59'),'arknights');assert.equal(p.events.length,1);assert.equal(p.events[0].end,'2026-11-22T03:59:00+08:00');assert.equal(p.events[0].redeem,'2026-11-29T03:59:00+08:00');});
+test('版本维护前不能编造截止时间',()=>{const p=parseArticle(article('活动时间：2026/11/05 12:00 - 版本更新维护前'),'endfield');assert.equal(p.events.length,0);assert.ok(p.unresolved);});
+test('活动内容更新时间不作为结束时间',()=>{const p=parseArticle(article('活动时间：版本更新后 - 版本维护前\n活动内容更新时间：2026/10/22 04:00'),'endfield');assert.equal(p.events.length,0);});
+test('明确的版本更新后截止可提取，起点保持未知',()=>{const p=parseArticle(article('活动时间：版本更新后 - 2026/11/22 03:59'),'genshin');assert.equal(p.events[0].end,'2026-11-22T03:59:00+08:00');assert.equal(p.events[0].start,null);});
+test('数字子标题拆分独立活动，不丢失名称',()=>{const p=parseArticle(article('▼//版本全新内容\n1.「甲」签到活动\n活动时间：2026/11/01 04:00 - 2026/11/10 03:59\n2.「乙」签到活动\n活动时间：2026/11/01 04:00 - 2026/11/20 03:59'),'endfield');assert.equal(p.events.length,2);assert.match(p.events[0].name,/甲/);assert.match(p.events[1].name,/乙/);});
+test('维护时间不会生成活动',()=>{const p=parseArticle(article('▼//版本维护时间\n2026/11/01 06:00 - 2026/11/01 12:00'),'endfield');assert.equal(p.events.length,0);});
+test('官网同步每日一次，手动刷新可再次拉取',async()=>{const s=defaults(),store={state:s,save(){}};let requests=0;const sync=new OfficialSync(store,()=>{},async()=>{requests++;return [];});await sync.sync();await sync.sync();assert.equal(requests,4);await sync.sync(true);assert.equal(requests,8);});
+test('官网同步失败保留已同步活动与个人状态',async()=>{const s=defaults();s.events=[{id:'kept',name:'old',status:'done'}];const sync=new OfficialSync({state:s,save(){}},()=>{},async()=>{throw new Error('offline');});await sync.sync();assert.equal(s.events[0].status,'done');assert.equal(s.newsSync.games.genshin.status,'failed');});
+test('游戏已退出但助手关闭失败后，可以只重试收尾而不重跑',async t=>{const f=fixture(t);let fail=true;f.api.closeAssistant=async c=>{if(fail)throw new Error('权限不足');f.closed.push(c.id);return {closed:true};};f.q.enqueue(['endfield']);await settle();await complete(f,'endfield');const r=f.q.run;assert.equal(r.status,'unknown');fail=false;f.api.hasActiveTask=async()=>false;await f.q.retryCleanup(r.id);assert.equal(r.status,'success');assert.deepEqual(f.launched,['endfield']);assert.equal(f.state.daily[dailyKey(f.state.games.find(g=>g.id==='endfield'))].status,'done');});
+test('没有游戏退出证据时拒绝关闭助手',async t=>{const f=fixture(t);f.q.enqueue(['endfield']);await settle();await assert.rejects(f.q.retryCleanup(f.q.run.id),/退出证据/);assert.equal(f.closed.length,0);});
+test('待确认只占用所在通道，MAA 可继续独立启动',async t=>{const f=fixture(t);f.q.enqueue(['genshin']);await settle();f.q.unknown('等待核对',f.q.run.id);f.q.enqueue(['arknights','starrail']);await settle();assert.deepEqual([...f.launched].sort(),['arknights','genshin']);assert.equal(f.state.queue.pending[0].game,'starrail');});
+test('重新检测确认均已退出后释放队列，但不伪造日常完成',async t=>{const f=fixture(t);f.api.assistantRunning=async()=>false;f.q.enqueue(['genshin']);await settle();const id=f.q.run.id;f.q.unknown('中断',id);assert.equal((await f.q.recheck(id)).released,true);assert.equal(f.q.activeRuns.length,0);assert.equal(f.state.runs[0].status,'stopped');assert.equal(Object.keys(f.state.daily).length,0);f.q.enqueue(['starrail']);await settle();assert.ok(f.launched.includes('starrail'));});
+test('助手未退出或状态不可读时不释放待确认任务',async t=>{const f=fixture(t);f.q.enqueue(['genshin']);await settle();const id=f.q.run.id;f.q.unknown('中断',id);f.api.assistantRunning=async()=>true;assert.equal((await f.q.recheck(id)).released,false);f.api.assistantRunning=async()=>false;f.runtime.genshin={known:false,reason:'权限不足'};assert.equal((await f.q.recheck(id)).released,false);f.runtime.genshin={known:true,present:true};assert.equal((await f.q.recheck(id)).released,false);assert.equal(f.q.run.id,id);});
+test('保存核对后可直接继续队列，不留下暂停锁',async t=>{const f=fixture(t);f.q.enqueue(['genshin','starrail']);await settle();f.q.unknown('中断',f.q.run.id);f.q.resolve({runId:f.q.run.id,status:'stopped',operationsEnded:true,dailyStatus:'partial',continueQueue:true});await settle();assert.deepEqual(f.launched,['genshin','starrail']);assert.equal(f.state.queue.paused,false);});
+test('继续队列可清理已退出的待确认任务并启动下一项',async t=>{const f=fixture(t);f.api.assistantRunning=async()=>false;f.q.enqueue(['genshin','starrail']);await settle();f.q.unknown('中断',f.q.run.id);await f.q.resume();await settle();assert.deepEqual(f.launched,['genshin','starrail']);});
+test('过期执行槽和已结束的排队记录不会永久占用通道',t=>{const f=fixture(t);f.state.queue.active='missing';f.state.runs.push({id:'done',game:'genshin',status:'success'});f.state.queue.pending=[{id:'done',game:'genshin'}];const recovered=new Queue(f.store,f.api);t.after(()=>recovered.dispose());assert.equal(f.state.queue.active,null);assert.equal(f.state.queue.pending.length,0);});
+test('跨游戏日的人工核对仍可明确修改今日状态',async t=>{const f=fixture(t);f.q.enqueue(['genshin']);await settle();f.q.run.day='2000-01-01';f.q.resolve({runId:f.q.run.id,status:'stopped',operationsEnded:true,dailyStatus:'done'});assert.equal(f.state.daily[dailyKey(f.state.games[0])].status,'done');assert.ok(f.state.runs[0].dayWarning);});
+
+test('下载和安装等待期间不启动对应日常，MAA 独立通道可先启动',async t=>{
+ const f=fixture(t);let finishUpdate;const hold=new Promise(r=>finishUpdate=r);
+ f.api.ensureUpdates=async c=>{if(c.id==='genshin')await hold;};
+ f.q.enqueue(['genshin','arknights']);await settle();assert.deepEqual(f.launched,['arknights']);
+ assert.equal(f.q.foregroundRun.status,'updating');finishUpdate();await settle();assert.ok(f.launched.includes('genshin'));
+});
+test('更新失败不启动旧版助手，释放当前任务',async t=>{
+ const f=fixture(t);f.state.settings.pauseOnFailure=false;f.api.ensureUpdates=async c=>{if(c.id==='genshin')throw new Error('安装失败');};
+ f.q.enqueue(['genshin','starrail']);await settle();await settle();assert.deepEqual(f.launched,['starrail']);assert.equal(f.state.runs.find(r=>r.game==='genshin').status,'failed');
+});
+test('取消更新等待后即使安装完成也不再启动日常',async t=>{
+ const f=fixture(t);let finish;f.api.ensureUpdates=()=>new Promise(r=>finish=r);f.q.enqueue(['arknights']);await settle();
+ await f.q.stop(f.q.run.id);finish();await settle();assert.deepEqual(f.launched,[]);assert.equal(f.state.runs[0].status,'stopped');
+});
+test('更新完成后再次验证方案，方案失效时禁止运行',async t=>{
+ const f=fixture(t);let updated=false;f.api.ensureUpdates=async()=>{updated=true;};f.api.inspect=async()=>({fingerprint:'ok',version:'v2',issues:updated?['方案已失效']:[]});
+ f.q.enqueue(['arknights']);await settle();assert.deepEqual(f.launched,[]);assert.equal(f.state.runs[0].error,'方案已失效');
+});

@@ -1,0 +1,3 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');const {eventImage,isBannerEvent}=require('../electron/media.cjs');const {validateEvent,defaults}=require('../electron/domain.cjs');
+test('活动与卡池分离，带寻访奖励的签到仍作为活动',()=>{for(const name of ['活动祈愿现已开启','活动跃迁','限定寻访'])assert.ok(isBannerEvent({name}));assert.equal(isBannerEvent({name:'寻访凭证签到赠送活动'}),false);});
+test('活动使用附近官方图片，编辑时拒绝不可信图片协议',()=>{const a={html:'<img src="https://fastcdn.mihoyo.com/header.png"><p>活动甲</p><img src="https://web.hycdn.cn/reward.png">'};assert.equal(eventImage(a,'活动甲'),'https://fastcdn.mihoyo.com/header.png');const e={game:'genshin',server:'国服',name:'活动',end:'2099-01-01',image:'javascript:alert(1)'};assert.equal(validateEvent(e,defaults().games).image,'');});

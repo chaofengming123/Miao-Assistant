@@ -1,0 +1,54 @@
+{
+  "name": "daily-assistant",
+  "version": "0.2.18",
+  "private": true,
+  "description": "Windows 多游戏日常管理台",
+  "author": "DailyAssistant contributors",
+  "license": "MIT",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.cjs",
+    "test:ui": "node tests/ui.cjs",
+    "build": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0",
+    "electron": "38.8.6",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "asarUnpack": [
+      "electron/*.ps1",
+      "node_modules/7zip-bin/win/**"
+    ],
+    "compression": "normal",
+    "electronDist": "node_modules/electron/dist",
+    "appId": "local.dailyassistant.app",
+    "productName": "DailyAssistant",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "DailyAssistant-${version}.exe"
+    }
+  },
+  "dependencies": {
+    "7zip-bin": "5.2.0",
+    "js-yaml": "4.3.2",
+    "json5": "2.2.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chaofengming123/DailyAssistant.git"
+  }
+}

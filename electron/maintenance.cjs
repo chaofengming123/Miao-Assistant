@@ -1,0 +1,7 @@
+const fs=require('node:fs'),path=require('node:path');
+function lowerVersion(a,b){const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<Math.max(x.length,y.length);i++){if((x[i]||0)!==(y[i]||0))return (x[i]||0)<(y[i]||0);}return false;}
+function contained(root,target){const r=path.resolve(root),t=path.resolve(target);if(!t.startsWith(r+path.sep))throw new Error('清理路径越界');let p=t;while(p!==r){if(fs.existsSync(p)&&fs.lstatSync(p).isSymbolicLink())throw new Error('不清理链接路径');p=path.dirname(p);}return t;}
+function removeOwned(root,target){const t=contained(root,target);if(!fs.existsSync(t))return false;fs.rmSync(t,{recursive:true,force:true});return true;}
+function pruneReleases(current,version,directory){const root=directory?path.resolve(directory):path.dirname(path.resolve(current)),removed=[],pending=[];if(!fs.existsSync(current))return {removed,pending};for(const name of fs.readdirSync(root)){const m=name.match(/^DailyAssistant-(\d+\.\d+\.\d+)\.exe$/);if(!m||!lowerVersion(m[1],version))continue;try{if(removeOwned(root,path.join(root,name)))removed.push(name);}catch{pending.push(name);}}return {removed,pending};}
+function pruneDownloads(root,keepFile){if(!fs.existsSync(root))return;for(const name of fs.readdirSync(root)){const file=path.join(root,name);if(file===keepFile||!/(?:\.7z|\.zip|\.part)$/i.test(name))continue;try{removeOwned(root,file);}catch{}}}
+module.exports={lowerVersion,contained,removeOwned,pruneReleases,pruneDownloads};

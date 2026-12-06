@@ -1,0 +1,4 @@
+function draw(state){document.querySelector('#status').textContent=state.message;document.querySelector('#scope').textContent=state.cleanupOnly?'本次只关闭已完成的助手并保存结果，不会重跑日常。':'授权完成后自动运行日常，跳过今日已完成的任务。';document.querySelector('#retry').hidden=state.status!=='failed';document.querySelector('#retry').disabled=state.status!=='failed';document.querySelector('#exit').disabled=['ready','waiting','started'].includes(state.status);document.querySelector('#detail').textContent=state.code?`系统返回代码：${state.code}。授权未完成前，不会启动新的游戏任务。`:'授权未完成前，不会启动新的游戏任务。';}
+window.permission.onChange(draw);window.permission.call('state').then(draw);
+document.querySelector('#retry').addEventListener('click',()=>window.permission.call('retry').catch(()=>{}));
+document.querySelector('#exit').addEventListener('click',()=>window.permission.call('exit').catch(()=>{}));

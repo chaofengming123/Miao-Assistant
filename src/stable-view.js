@@ -1,0 +1,3 @@
+// Keep the viewport stable when background task polling replaces the page DOM.
+const unstableDraw=draw;let renderedPage=page;
+draw=function(){const same=renderedPage===page,main=document.querySelector('.main'),top=same?main?.scrollTop||0:0;const open=same?[...document.querySelectorAll('details[open]')].map(d=>d.closest('[data-event-id]')?.dataset.eventId).filter(Boolean):[];unstableDraw();const next=document.querySelector('.main');if(next)next.scrollTop=top;for(const id of open){const row=[...document.querySelectorAll('[data-event-id]')].find(n=>n.dataset.eventId===id);row?.querySelector('details')?.setAttribute('open','');}renderedPage=page;};

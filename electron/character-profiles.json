@@ -1,0 +1,156 @@
+{
+  "genshin:米提亚": {
+    "name": "米提亚",
+    "tag": "雷 · 法器",
+    "checked": "2026-11-07",
+    "sourceLabel": "BWIKI",
+    "source": "https://wiki.biligame.com/ys/米提亚",
+    "skills": [
+      {
+        "name": "元素战技",
+        "text": "点按部署持续攻击的炉心；长按切换过载形态，以特殊重击消耗信标输出。"
+      },
+      {
+        "name": "元素爆发",
+        "text": "造成范围雷伤并补充信标，衔接星超导输出循环。"
+      }
+    ],
+    "portrait": "https://patchwiki.biligame.com/images/ys/c/c0/mzwpokfh9wj4jgiwju0phvbwf95tcga.png",
+    "portraitSource": "https://wiki.biligame.com/ys/文件:米提亚立绘.png"
+  },
+  "genshin:芙宁娜": {
+    "name": "芙宁娜",
+    "tag": "水 · 单手剑",
+    "checked": "2026-11-07",
+    "sourceLabel": "米游社攻略",
+    "source": "https://www.miyoushe.com/ys/article/45279656",
+    "skills": [
+      {
+        "name": "孤心沙龙",
+        "text": "召唤沙龙成员攻击，或切换为治疗形态；重击可切换两种始基力状态。"
+      },
+      {
+        "name": "万众狂欢",
+        "text": "根据队友生命值变化积累气氛值，为队伍提供伤害与受治疗加成。"
+      }
+    ]
+  },
+  "starrail:真珠": {
+    "name": "真珠",
+    "tag": "冰 · 欢愉",
+    "checked": "2026-11-07",
+    "sourceLabel": "HOYO 数据库（社区）",
+    "source": "https://hsr.gachabase.net/characters/1503/pearl/release?branch=release&lang=chs",
+    "skills": [
+      {
+        "name": "补缀生命的柔光",
+        "text": "回复全队生命，并额外治疗生命比例最低的队友，同时积累「好活当赏」。"
+      },
+      {
+        "name": "鉴映灵魂的底色",
+        "text": "选定队友作为「美学底本」，根据队内欢愉角色数量推进其行动，满足条件时提供额外回合。"
+      }
+    ],
+    "portrait": "https://patchwiki.biligame.com/images/sr/b/b7/q295xcvx6iut6zwrns5cz8956u9k5ko.png",
+    "portraitSource": "https://wiki.biligame.com/sr/%E6%96%87%E4%BB%B6:%E7%9C%9F%E7%8F%A0%E7%AB%8B%E7%BB%982.png"
+  },
+  "starrail:千冶•刃": {
+    "name": "千冶•刃",
+    "tag": "火 · 虚无",
+    "checked": "2026-11-07",
+    "sourceLabel": "米游社官方",
+    "source": "https://www.miyoushe.com/sr/article/75738223",
+    "skills": [
+      {
+        "name": "特殊结界",
+        "text": "展开结界后获得强化与新的技能形态。"
+      },
+      {
+        "name": "战技追击",
+        "text": "结界内队伍可施加减防、易伤等负面效果，并触发额外战技追击。"
+      }
+    ]
+  },
+  "arknights:塔露拉": {
+    "name": "塔露拉",
+    "tag": "6★ · 近卫",
+    "checked": "2026-11-07",
+    "sourceLabel": "PRTS",
+    "source": "https://prts.wiki/w/Talulah",
+    "skills": [
+      {
+        "name": "照霎白夜",
+        "text": "对目标地块上的地面敌人造成法术伤害，并施加恐惧。"
+      },
+      {
+        "name": "阂断骤雪",
+        "text": "受击触发庇护、范围反击与自我治疗，并叠加攻防增益。"
+      },
+      {
+        "name": "日冕重烈",
+        "text": "停止普攻并持续召唤簇火；过载后扩大范围、加快生成，配合灼燃损伤造成元素伤害。"
+      }
+    ],
+    "portrait": "https://media.prts.wiki/b/b6/%E7%AB%8B%E7%BB%98_%E5%A1%94%E9%9C%B2%E6%8B%89_1.png",
+    "portraitSource": "https://prts.wiki/w/%E6%96%87%E4%BB%B6:%E7%AB%8B%E7%BB%98_%E5%A1%94%E9%9C%B2%E6%8B%89_1.png"
+  },
+  "arknights:冻河": {
+    "name": "冻河",
+    "tag": "6★ · 辅助",
+    "checked": "2026-11-07",
+    "sourceLabel": "PRTS",
+    "source": "https://prts.wiki/w/冻河",
+    "skills": [
+      {
+        "name": "触发型协同",
+        "text": "给友方赋予触发型效果，围绕队友技能开启提供攻击增益，并将效果转移给另一名干员。"
+      },
+      {
+        "name": "技力支援",
+        "text": "技能期间，为持有相应效果的干员持续回复技力。"
+      }
+    ],
+    "portrait": "https://media.prts.wiki/a/ac/%E7%AB%8B%E7%BB%98_%E5%86%BB%E6%B2%B3_1.png",
+    "portraitSource": "https://prts.wiki/w/%E6%96%87%E4%BB%B6:%E7%AB%8B%E7%BB%98_%E5%86%BB%E6%B2%B3_1.png"
+  },
+  "endfield:明河": {
+    "name": "明河",
+    "tag": "电磁 · 近卫",
+    "checked": "2026-11-07",
+    "sourceLabel": "技能资料",
+    "source": "https://www.2topup.com/zh-cn/blog/game/game-guides/endfield-16-17-pull-guide-for-f2p-players",
+    "skills": [
+      {
+        "name": "双形态战技",
+        "text": "长枪范围攻击可击飞敌人；切换后的骑乘冲锋施加导电，消耗电磁附着时可追加破防。"
+      },
+      {
+        "name": "连携与终结技",
+        "text": "敌人破防可触发连携攻击并切换战技；终结技以冲锋与多段攻击衔接电磁和猛击效果。"
+      }
+    ]
+  },
+  "endfield:汤汤": {
+    "name": "汤汤",
+    "tag": "寒冷 · 术师",
+    "checked": "2026-11-07",
+    "sourceLabel": "终末地基质工具箱（社区）",
+    "source": "https://endfield.ooo.run/zh/operators/tangtang",
+    "skills": [
+      {
+        "name": "踏潮卷浪！",
+        "text": "产生水龙卷持续造成寒冷伤害；消耗场上涡流可增加龙卷并强化效果。"
+      },
+      {
+        "name": "河水，助我！",
+        "text": "敌人受到寒冷附着或法术爆发时可连携，释放贯穿水流并生成涡流。"
+      },
+      {
+        "name": "大当家盯着呢！",
+        "text": "定身范围内敌人并持续造成寒冷伤害，结束时降下巨浪；主控下落攻击可提前引爆。"
+      }
+    ],
+    "portrait": "https://static.warfarin.wiki/v4/characterportrait/chr_0027_tangtang.webp",
+    "portraitSource": "https://warfarin.wiki/cn/operators/tangtang"
+  }
+}
