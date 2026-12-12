@@ -27,6 +27,15 @@ function preferences(c,reportedConfig){
  return {cdk:'',channel:'stable'};
 }
 function problem(message){return Object.assign(new Error(message),{code:'UPDATE_SAFE'});}
+function downloadUnavailable(message){
+ return Object.assign(problem(message),{downloadUnavailable:true});
+}
+function interruptedTransfer(error){
+ const code=error?.cause?.code||error?.code;
+ return ['ECONNRESET','ECONNREFUSED','EHOSTUNREACH','ENETUNREACH','ENOTFOUND','EAI_AGAIN','ETIMEDOUT',
+   'UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT'].includes(code)
+   || ['TimeoutError','AbortError'].includes(error?.name);
+}
 function safeError(error){
  // HTTP and child-process exceptions can contain CDKs, signed URLs and arguments.
  if(error?.code==='UPDATE_CANCELLED')return '已取消日常，未启动助手';if(error?.code==='UPDATE_SAFE')return error.message;
@@ -65,20 +74,42 @@ class AssistantUpdates{
   const releases=await response.json(),release=releases.filter(r=>!r.draft&&(channel!=='stable'||!r.prerelease)).sort((a,b)=>newer(a.tag_name,b.tag_name)?-1:newer(b.tag_name,a.tag_name)?1:0)[0];
   if(!release||minimum&&newer(minimum,release.tag_name))throw problem('备用源尚未提供已发现的新版');return release;
  }
+ async nativeMirror(c){
+  if(c.id!=='genshin')return false;
+  const updater=path.join(path.dirname(c.path),'BetterGI.update.exe');
+  if(!fs.existsSync(updater))return false;
+  const target='KachinaInstaller_MirrorChyanCDK_BetterGI';
+  try{
+   const cmd=path.join(process.env.SystemRoot||'C:/Windows','System32','cmdkey.exe');
+   const {stdout}=await this.run(cmd,['/list:'+target],{windowsHide:true,timeout:5000});
+   return stdout.split(/\r?\n/).some(line=>line.trimEnd().endsWith(target))?updater:false;
+  }catch{return false;}
+ }
+ async runInstaller(c,file,record,args,allowed){
+  await this.assertIdle(c);this.guard(allowed);this.installations.add(c.id);
+  this.set(c.id,{...record,status:'installing',message:'正在通过'+record.source+'安装 BetterGI '+record.latest});
+  await this.run(file,args,{cwd:path.dirname(c.path),windowsHide:true,timeout:this.waitMs,maxBuffer:1024*1024});
+  const result=await this.waitInstalled(c,record.latest);this.commit(c,result,record);
+ }
  async credential(c){
-  // Each assistant may use only its own credential. Never copy it to app state.
+  // BGI shares only the configured March7th MirrorChyan key, never its channel or updater.
+  if(c.id==='genshin'){
+   const march=this.store.state.games.find(game=>game.id==='starrail');
+   return march?.path?preferences(march,march.checked?.march7thConfigFile).cdk:'';
+  }
   const value=preferences(c).cdk;
   if(c.id!=='arknights'||!value.startsWith('AQAAANCMnd8B'))return value;
   const script=path.join(__dirname,'read-update-credential.ps1').replace('app.asar'+path.sep,'app.asar.unpacked'+path.sep);
   try{return (await this.run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-InstallDir',path.dirname(c.path)],{windowsHide:true,timeout:15000,maxBuffer:8192})).stdout.trim();}catch{return '';}
  }
  async prepare(c,allowed){
-  let latest='',detected=false,committed=false;
+  let current,latest='',detected=false,committed=false;
   const mirrorOnly=c.id==='starrail';
   try{
    this.guard(allowed);this.set(c.id,{status:'checking',message:'检查 Mirror酱更新'});
    if(fs.existsSync(path.join(this.root,c.id,'rollback'))){detected=true;throw problem('存在未完成的更新恢复文件，请先核对助手安装目录');}
-   const installed=await this.api.inspect(c),current=installed.version||c.versionDetected;
+   const installed=await this.api.inspect(c);
+   current=installed.version||c.versionDetected;
    if(!versionParts(current))throw problem('无法确认助手版本，请先检查接入');
    const pref=preferences(c,installed.march7thConfigFile);
    let meta,release;
@@ -86,6 +117,11 @@ class AssistantUpdates{
    latest=meta?.version_name||release.tag_name;if(!versionParts(latest))throw problem('更新源未提供有效版本号');detected=newer(latest,current);this.guard(allowed);
    if(!detected){pruneDownloads(path.join(this.root,c.id));this.set(c.id,{status:'latest',message:'已是最新版本',current,latest});return;}
    await this.assertIdle(c);this.guard(allowed);let pack;
+   const native=await this.nativeMirror(c);
+   if(native){
+    await this.runInstaller(c,native,{latest,current,source:'Mirror酱'},['-I','--source','mirrorc'],allowed);
+    return;
+   }
    if(meta){try{
     const cdk=mirrorOnly?pref.cdk:await this.credential(c);
     if(mirrorOnly&&!cdk)throw problem('三月七未设置 Mirror酱 CDK，请在三月七的更新设置中检查后重试');
@@ -113,15 +149,19 @@ class AssistantUpdates{
     const header=Buffer.alloc(8),fd=fs.openSync(file,'r');try{fs.readSync(fd,header);}finally{fs.closeSync(fd);}
     if(header.subarray(0,2).toString()==='MZ'){
      if(c.id!=='genshin')throw problem('不支持该助手的安装包格式');
-     this.set(c.id,{...record,status:'installing',message:'正在安装 BetterGI '+latest});
-     await this.run(file,['-S','-D',path.dirname(c.path)],{cwd:path.dirname(c.path),windowsHide:true,timeout:this.waitMs,maxBuffer:1024*1024});
-     const result=await this.waitInstalled(c,latest);this.commit(c,result,record);committed=true;
+     await this.runInstaller(c,file,record,['-S','-D',path.dirname(c.path)],allowed);committed=true;
     }else{await this.install(c,{...record,file},allowed);committed=true;}
    }
    // Cleanup failure never rolls back a committed installation.
    try{const base=path.resolve(this.root,c.id);for(const name of fs.existsSync(base)?fs.readdirSync(base):[])if(/^(?:update-|stage$|rollback$)/.test(name))removeOwned(base,path.join(base,name));pruneDownloads(base);}catch{}
   }catch(e){
-   if(committed)return;const message=safeError(e);this.set(c.id,{status:e.code==='UPDATE_CANCELLED'?'cancelled':'failed',message,latest:latest||undefined});
+   if(committed)return;
+   if(c.id==='genshin' && (e.downloadUnavailable||interruptedTransfer(e)) && !this.installations.has(c.id) && allowed()){
+    const message='BGI 更新下载中断，本轮使用已安装的 '+current+'。';
+    this.set(c.id,{status:'deferred',message,current,latest});
+    return {message};
+   }
+   const message=safeError(e);this.set(c.id,{status:e.code==='UPDATE_CANCELLED'?'cancelled':'failed',message,latest:latest||undefined});
    // March7th requires a MirrorChyan check; other assistants keep their offline behavior.
    if(mirrorOnly||detected||e.code==='UPDATE_CANCELLED'||/无法确认助手版本/.test(message))throw problem(message);
   }finally{this.installations.delete(c.id);}
@@ -132,10 +172,21 @@ class AssistantUpdates{
   const file=path.join(dir,'update-'+record.latest.replace(/[^a-z0-9._-]/gi,'_')+'.exe'),part=file+'.part';
   this.set(c.id,{...record,status:'downloading',message:'正在从'+pack.source+'下载 '+record.latest});
   if(fs.existsSync(file)&&await this.hash(file)===pack.digest)return file;
-  try{const response=await this.fetch(pack.url,{signal:AbortSignal.timeout(this.waitMs)});if(!response.ok)throw problem('更新包下载失败 '+response.status);
-   this.guard(allowed);await pipeline(Readable.fromWeb(response.body),fs.createWriteStream(part));
+  try{
+   const response=await this.fetch(pack.url,{signal:AbortSignal.timeout(c.id==="genshin"?Math.min(this.waitMs,90000):this.waitMs)});
+   if(!response.ok){
+    const message='更新包下载失败 '+response.status;
+    if(response.status===408||response.status===429||response.status>=500)throw downloadUnavailable(message);
+    throw problem(message);
+   }
+   this.guard(allowed);
+   await pipeline(Readable.fromWeb(response.body),fs.createWriteStream(part));
    if((Number(pack.size)>0&&fs.statSync(part).size!==Number(pack.size))||await this.hash(part)!==pack.digest)throw problem('更新包完整性校验失败');fs.renameSync(part,file);return file;
-  }catch(e){try{removeOwned(dir,part);}catch{}throw e;}
+  }catch(e){
+   try{removeOwned(dir,part);}catch{}
+   if(interruptedTransfer(e))throw downloadUnavailable('更新包下载连接中断，请重试');
+   throw e;
+  }
  }
  async assertIdle(c){
   const dir=path.resolve(path.dirname(c.path)).toLowerCase()+path.sep,rows=await this.api.processes(true);
@@ -164,6 +215,17 @@ class AssistantUpdates{
    const listing=(await this.run(this.extractor,['l','-slt',record.file],{windowsHide:true,maxBuffer:8*1024*1024})).stdout.split('----------')[1];if(!listing)throw problem('无法读取更新包目录');
    for(const entry of listing.split(/\r?\n\r?\n/)){const relative=entry.match(/^Path = (.+)$/m)?.[1];if(relative&&(!safeRelative(relative)||/^(?:Symbolic Link|Hard Link) = /m.test(entry)||/^Attributes = .*L/m.test(entry)))throw problem('更新包包含不支持的路径');}
    removeOwned(base,stage);fs.mkdirSync(stage,{recursive:true});await this.run(this.extractor,['x',record.file,'-o'+stage,'-y'],{windowsHide:true,timeout:600000,maxBuffer:1024*1024});
+   if(c.id==='genshin'&&record.source==='Mirror酱'){
+    const entries=fs.readdirSync(stage,{withFileTypes:true});
+    const name='BetterGI.Install.'+record.latest.replace(/^v/i,'')+'.exe';
+    if(entries.length===1&&entries[0].isFile()&&entries[0].name===name){
+     const installer=path.join(stage,name),header=Buffer.alloc(2),fd=fs.openSync(installer,'r');
+     try{fs.readSync(fd,header);}finally{fs.closeSync(fd);}
+     if(header.toString()!=='MZ')throw problem('BetterGI 安装程序格式无效');
+     const {file,digest,...info}=record;
+     return await this.runInstaller(c,installer,{...info,digest},['-S','-D',path.dirname(c.path)],allowed);
+    }
+   }
    let source=stage;for(let i=0;i<4&&!fs.existsSync(path.join(source,path.basename(c.path)));i++){const entries=fs.readdirSync(source,{withFileTypes:true});if(entries.length!==1||!entries[0].isDirectory())break;source=path.join(source,entries[0].name);}
    if(!fs.existsSync(path.join(source,path.basename(c.path))))throw problem('更新包未包含对应助手程序');
    if(readJson(path.join(source,'changes.json')).type==='incremental')throw problem('必须使用完整更新包');await this.assertIdle(c);this.guard(allowed);

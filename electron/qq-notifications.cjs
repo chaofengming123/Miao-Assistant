@@ -57,11 +57,22 @@ async function authorize(settings, fetcher = fetch) {
 
 async function notifyQqCompletion(run, executable, fetcher = fetch) {
   if (!Object.hasOwn(GAME_NAMES, run.game) || run.status !== 'success') return '';
-  const settings = readQqSettings(executable);
-  const token = await authorize(settings, fetcher);
   const end = new Date(run.ended).toLocaleString('zh-CN', {hour12: false});
   const result = run.game === 'arknights' ? 'MAA 已报告本轮任务全部完成' : '游戏已退出，MaaEnd 已关闭';
-  const content = [`【日常助手】${GAME_NAMES[run.game]}日常完成`, `完成时间 ${end}`, result, run.dayWarning].filter(Boolean).join('\n');
+  const content = [`【喵办】${GAME_NAMES[run.game]}日常完成`, `完成时间 ${end}`, result, run.taskWarning, run.dayWarning].filter(Boolean).join('\n');
+  return sendText(executable,content,fetcher,'完成');
+}
+
+async function notifyQqFailure(run,executable,fetcher=fetch){
+  const name=({...GAME_NAMES,genshin:'原神',starrail:'崩坏：星穹铁道'})[run.game];
+  if(!name)return '';
+  const reason=run.failureReason||'请打开 DA 查看运行记录';
+  return sendText(executable,['【喵办】'+name+'执行失败',reason,new Date().toLocaleString('zh-CN',{hour12:false})].join('\n'),fetcher,'失败');
+}
+
+async function sendText(executable,content,fetcher,kind){
+  const settings=readQqSettings(executable);
+  const token=await authorize(settings,fetcher);
   const errors = await Promise.all(settings.recipients.map(async ({type, id, label}) => {
     try {
       const message = await postJson(fetcher, `${MESSAGE_API}/${type}/${encodeURIComponent(id)}/messages`, {msg_type: 0, content}, token);
@@ -73,7 +84,23 @@ async function notifyQqCompletion(run, executable, fetcher = fetch) {
   }));
   const failures = errors.filter(Boolean);
   if (failures.length) throw new Error(`${failures.length < errors.length ? '部分接收方发送失败，' : ''}${failures.join('；')}`);
-  return 'QQ 完成通知已发送';
+  return 'QQ '+kind+'通知已发送';
 }
 
-module.exports = {readQqSettings, authorize, notifyQqCompletion};
+async function sendRewardImage(executable, jpeg, fetcher = fetch) {
+  const settings = readQqSettings(executable);
+  const owner = settings.recipients.find(recipient => recipient.type === 'users');
+  if (!owner) throw new Error('未配置 QQ 私聊接收人');
+  const token = await authorize(settings, fetcher);
+  const endpoint = MESSAGE_API + '/users/' + encodeURIComponent(owner.id);
+  const upload = await postJson(fetcher, endpoint + '/files', {
+    file_type: 1, srv_send_msg: false, file_data: jpeg.toString('base64')
+  }, token);
+  if (!upload?.file_info) throw new Error('QQ 未返回图片凭据');
+  const receipt = await postJson(fetcher, endpoint + '/messages', {
+    msg_type: 7, media: {file_info: upload.file_info}
+  }, token);
+  if (!receipt?.id) throw new Error('QQ 未返回图片发送回执');
+}
+
+module.exports = {notifyQqFailure,sendRewardImage, readQqSettings, authorize, notifyQqCompletion};

@@ -1,0 +1,9 @@
+@import url("style.css");
+body{padding:23px 32px;overflow:auto;background:linear-gradient(135deg,#ebfffb,#f4faff)}
+header{display:flex;align-items:center;gap:12px;color:var(--accent);font-weight:650}
+h1{margin:14px 0 8px;font-size:23px}
+p{font-size:13px;margin:6px 0;color:var(--text)}
+.status{display:block;padding:13px 16px;margin:16px 0;background:white;border:1px solid var(--edge);min-height:62px;color:var(--accent)}
+button.primary{margin-right:10px}
+.hint,#detail{font-size:12px;color:var(--muted)}
+[hidden]{display:none!important}

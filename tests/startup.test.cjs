@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {defaults}=require('../electron/domain.cjs');const {Store}=require('../electron/store.cjs');const {StartupRun}=require('../electron/startup-run.cjs');
-function fixture(){const state=defaults();state.settings.autoRunOnOpen=true;const calls=[];let saves=0,changes=0;const store={state,save(){saves++;}},queue={activeRuns:[],enqueue(ids,skip){calls.push({ids,skip});return {added:['原神','明日方舟'],skipped:[],duplicates:[]};}};return {state,queue,calls,store,get saves(){return saves;},get changes(){return changes;},startup:new StartupRun(store,queue,()=>changes++)};}
+function fixture(){const state=defaults();for(const game of state.games)game.path=game.id+'.exe';state.settings.autoRunOnOpen=true;const calls=[];let saves=0,changes=0;const store={state,save(){saves++;}},queue={activeRuns:[],enqueue(ids,skip){calls.push({ids,skip});return {added:['原神','明日方舟'],skipped:[],duplicates:[]};}};return {state,queue,calls,store,get saves(){return saves;},get changes(){return changes;},startup:new StartupRun(store,queue,()=>changes++)};}
 test('打开管理台即按保存顺序自动加入全部日常',()=>{const f=fixture();f.state.order.reverse();const result=f.startup.run();assert.deepEqual(f.calls,[{ids:f.state.order,skip:true}]);assert.equal(result.status,'queued');assert.ok(f.saves);assert.equal(f.changes,1);});
 test('一次打开只触发一次，重复聚焦不重复排队',()=>{const f=fixture();f.startup.run();assert.equal(f.startup.run().status,'already-triggered');assert.equal(f.calls.length,1);});
 test('关闭自动运行设置后不创建任务',()=>{const f=fixture();f.state.settings.autoRunOnOpen=false;assert.equal(f.startup.run().status,'disabled');assert.equal(f.calls.length,0);});

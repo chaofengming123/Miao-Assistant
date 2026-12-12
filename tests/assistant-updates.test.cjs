@@ -93,3 +93,84 @@ test('三月七 Mirror酱连接、缺少 CDK 或授权失败都会阻断，且�
   assert.equal(f.store.state.assistantUpdates.starrail.status,'failed');
  }
 });
+
+test('BGI download connection reset defers the update before installation',async t=>{
+ const f=fixture(t,'genshin');
+ const fetch=mirrorFetch(f,Buffer.from('unused'));
+ const underlying=f.u.fetch;
+ f.u.fetch=async raw=>{
+  if(new URL(raw).hostname==='download.test'){
+   throw new TypeError('fetch failed',{cause:{code:'ECONNRESET'}});
+  }
+  return underlying(raw);
+ };
+ f.u.run=async()=>assert.fail('No installer should start on a failed download');
+ const update=await f.u.ensure(f.c);
+ assert.match(update.message,/使用已安装的 v1\.0\.0/);
+ assert.equal(f.store.state.assistantUpdates.genshin.status,'deferred');
+ assert.equal(fs.readFileSync(f.c.path,'utf8'),'old');
+ assert.equal(fetch.length,2);
+ assert.deepEqual(fs.readdirSync(path.join(f.u.root,'genshin')),[]);
+});
+
+test('BGI integrity failure and installer failure still halt daily startup',async t=>{
+ const tampered=fixture(t,'genshin');
+ mirrorFetch(tampered,Buffer.from('tampered'),{wrongHash:true});
+ await assert.rejects(tampered.u.ensure(tampered.c),/完整性/);
+ assert.equal(tampered.store.state.assistantUpdates.genshin.status,'failed');
+
+ const installer=fixture(t,'genshin');
+ mirrorFetch(installer,Buffer.from('MZfixture'));
+ installer.u.run=async()=>{throw Object.assign(new Error('installation failed'),{code:'ECONNRESET'});};
+ await assert.rejects(installer.u.ensure(installer.c),/安装失败/);
+ assert.equal(installer.store.state.assistantUpdates.genshin.status,'failed');
+});
+
+test('BGI 使用三月七当前 CDK，保留稳定通道且不写入状态',async t=>{
+ const f=fixture(t,'genshin'),dir=path.join(f.root,'march');
+ fs.mkdirSync(dir);
+ const config=path.join(dir,'actual.yaml');
+ fs.writeFileSync(config,'mirrorchyan_cdk: share-test-key\nupdate_prerelease_enable: true');
+ f.store.state.games.push({id:'starrail',path:path.join(dir,'March7th Launcher.exe'),checked:{march7thConfigFile:config}});
+ const urls=mirrorFetch(f,archive(f));
+ await f.u.ensure(f.c);
+ const signed=urls.filter(u=>u.searchParams.has('cdk'));
+ assert.equal(signed.length,1);assert.equal(signed[0].hostname,'mirrorchyan.com');
+ assert.equal(signed[0].searchParams.get('cdk'),'share-test-key');assert.equal(signed[0].searchParams.get('channel'),'stable');
+ assert.match(signed[0].pathname,/BGI/);
+ assert.equal(JSON.stringify(f.store.state).includes('share-test-key'),false);
+ assert.equal(f.store.state.assistantUpdates.genshin.status,'updated');
+});
+
+test('BGI 原生 Mirror酱优先，沿用 BGI 凭据且不调用备用密钥',async t=>{
+ const f=fixture(t,'genshin',{waitMs:2000});
+ const exe=path.join(f.install,'BetterGI.update.exe');fs.writeFileSync(exe,'test');
+ const urls=mirrorFetch(f,Buffer.from('unused'));
+ const calls=[];
+ f.u.run=async(file,args)=>{
+  if(file.endsWith('cmdkey.exe'))return {stdout:'LegacyGeneric:target=KachinaInstaller_MirrorChyanCDK_BetterGI'};
+  calls.push([file,args]);fs.writeFileSync(f.c.path,'new');
+ };
+ await f.u.ensure(f.c);
+ assert.deepEqual(calls,[[exe,['-I','--source','mirrorc']]]);
+ assert.equal(urls.length,1);assert.equal(f.store.state.assistantUpdates.genshin.status,'updated');
+});
+test('BGI 备用渠道能识别匹配版本的压缩安装包，校验后等待安装',async t=>{
+ const f=fixture(t,'genshin',{waitMs:2000});
+ const name='BetterGI.Install.2.0.0.exe',zip=path.join(f.root,'package.zip');
+ fs.writeFileSync(path.join(f.root,name),'MZtest');
+ execFileSync(f.u.extractor,['a',zip,name],{cwd:f.root,windowsHide:true});
+ mirrorFetch(f,fs.readFileSync(zip));const run=f.u.run;
+ f.u.run=async(file,args,opts)=>{
+  if(file===f.u.extractor)return run(file,args,opts);
+  assert.equal(path.basename(file),name);assert.deepEqual(args,['-S','-D',f.install]);fs.writeFileSync(f.c.path,'new');
+ };
+ await f.u.ensure(f.c);assert.equal(f.store.state.assistantUpdates.genshin.status,'updated');
+});
+
+test('cmdkey 查询标题不能当作已保存的 BGI CDK',async t=>{
+ const f=fixture(t,'genshin');
+ fs.writeFileSync(path.join(f.install,'BetterGI.update.exe'),'test');
+ f.u.run=async()=>({stdout:'Currently stored credentials for KachinaInstaller_MirrorChyanCDK_BetterGI:\nNone'});
+ assert.equal(await f.u.nativeMirror(f.c),false);
+});

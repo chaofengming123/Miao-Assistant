@@ -3,7 +3,7 @@ async function permissionWindow({app,BrowserWindow,ipcMain,elevation,spec,blocke
   let pending=false;
   const cleanupOnly=spec.args.includes('--cleanup-endfield');
   let state={status:'ready',cleanupOnly,message:'正在准备 Windows 管理员授权。'};
-  const win=new BrowserWindow({width:600,height:440,resizable:false,title:'日常助手 · 启动授权',backgroundColor:'#111315',show:false,webPreferences:{preload:path.join(__dirname,'permission-preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+  const win=new BrowserWindow({width:600,height:440,resizable:false,title:'喵办 · 启动授权',icon:path.join(__dirname,'../src/assets/miao.ico'),backgroundColor:'#f4faff',show:false,webPreferences:{preload:path.join(__dirname,'permission-preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
   win.setMenuBarVisibility(false);win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
   function update(status,message,code){state={status,message,cleanupOnly,code:code??null,at:new Date().toISOString()};if(!win.isDestroyed())win.webContents.send('permission-state',state);try{const dir=app.getPath('userData');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,'permission-status.json'),JSON.stringify(state,null,2));}catch{}}
   async function attempt(){

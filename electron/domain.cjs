@@ -7,8 +7,15 @@ const GAMES = [
   {id:'endfield',name:'明日方舟：终末地',short:'ARKNIGHTS: ENDFIELD',assistant:'MaaEnd',version:'v3.0.0',color:'#d7e987',glyph:'⌁'}
 ];
 const uid = () => crypto.randomUUID();
+const dayFormats = new Map();
 function gameDay(config, now=Date.now()) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:config.timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now)).map(p=>[p.type,p.value]));
+  let formatter=dayFormats.get(config.timezone);
+  if(!formatter){
+    formatter=new Intl.DateTimeFormat('en-CA',{timeZone:config.timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+    if(dayFormats.size>=32)dayFormats.clear();
+    dayFormats.set(config.timezone,formatter);
+  }
+  const parts = Object.fromEntries(formatter.formatToParts(new Date(now)).map(p=>[p.type,p.value]));
   const [h,m] = config.reset.split(':').map(Number);
   const date = new Date(Date.UTC(+parts.year,+parts.month-1,+parts.day));
   if (+parts.hour*60 + +parts.minute < h*60+m) date.setUTCDate(date.getUTCDate()-1);

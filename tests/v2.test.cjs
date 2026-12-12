@@ -139,3 +139,63 @@ test('更新完成后再次验证方案，方案失效时禁止运行',async t=>
  const f=fixture(t);let updated=false;f.api.ensureUpdates=async()=>{updated=true;};f.api.inspect=async()=>({fingerprint:'ok',version:'v2',issues:updated?['方案已失效']:[]});
  f.q.enqueue(['arknights']);await settle();assert.deepEqual(f.launched,[]);assert.equal(f.state.runs[0].error,'方案已失效');
 });
+
+test('四个助手启动失败各报一次，手动取消不报',async t=>{
+ for(const id of ['genshin','starrail','endfield','arknights']){
+  const f=fixture(t),events=[];
+  f.api.inspect=async()=>({issues:['未安装']});
+  f.q.on('daily-failed',r=>events.push(r.game));
+  f.q.enqueue([id]);await settle();assert.deepEqual(events,[id]);
+ }
+});
+test('终末地本轮分辨率失败不会因游戏退出误判成功',async t=>{
+ const f=fixture(t),events=[];
+ f.q.on('daily-failed',r=>events.push(r.failureReason));
+ f.q.enqueue(['endfield']);await settle();
+ const r=f.q.run;
+ f.api.readNewLogs=()=>JSON.stringify({time:new Date().toISOString(),stop_task:true,message:'fullscreen game setting resolution check failed'});
+ await complete(f,'endfield');
+ assert.equal(r.status,'failed');assert.equal(events.length,1);assert.match(events[0],/2560/);
+});
+test('同页十分钟才警告，切页、抓图中断重置，忽略历史失败',()=>{
+ const {observe,failure}=require('../electron/run-watch.cjs'),ctx={},frame=Buffer.alloc(2304);
+ for(let i=0;i<20;i++)assert.equal(observe(ctx,frame,i*30000),false);
+ assert.equal(observe(ctx,frame,600000),true);
+ assert.equal(observe(ctx,Buffer.alloc(2304,255),630000),false);
+ assert.equal(observe(ctx,null,660000),false);
+ assert.equal(failure('endfield','{"time":"2026-12-01T10:00:00Z","stop_task":true}','2026-12-10T10:00:00Z'),'');
+});
+
+test('三月七本轮日志仍在更新，即使截图失败也不发送卡住提醒，明确失败仍提醒',async t=>{
+ const f=fixture(t),events=[],fs=require('node:fs'),path=require('node:path');
+ const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'da-progress-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ f.q.on('daily-failed',r=>events.push(r.game));
+ f.q.enqueue(['starrail']);await settle();
+ const r=f.q.run;r.started=new Date(Date.now()-700000).toISOString();r.gameSeen=true;
+ r.config.march7thRunsDir=dir;r.triggerEvidence={runId:'abc'};
+ const file=path.join(dir,'abc.json');
+ fs.writeFileSync(file,JSON.stringify({run_id:'abc',started_at:r.started,status:'running'}));
+ fs.writeFileSync(path.join(dir,'abc.log'),'running');
+ f.api.sampleScreen=async()=>{throw Error('capture')};
+ await f.q.watchRun(r,f.q.contexts.get(r.id));assert.deepEqual(events,[]);
+ fs.writeFileSync(file,JSON.stringify({run_id:'abc',status:'failed'}));
+ await f.q.poll(r.id);assert.deepEqual(events,['starrail']);
+});
+test('MaaEnd 领奖后个别任务失败保留完成及警告，领奖失败仍判失败',async t=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'da-end-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));fs.mkdirSync(path.join(dir,'history'));
+ for(const reward of ['succeeded','failed']){
+  const f=fixture(t),alerts=[];f.q.on('daily-failed',r=>alerts.push(r.game));
+  f.q.enqueue(['endfield']);await settle();
+  const r=f.q.run;r.config.path=path.join(dir,'MaaEnd.exe');r.triggerEvidence={instanceId:'test'};
+  f.api.readNewLogs=()=>JSON.stringify({time:new Date().toISOString(),message:'Tasker.Task.Failed'});
+  fs.writeFileSync(path.join(dir,'history/test.json'),JSON.stringify([{startedAt:r.started,endedAt:new Date().toISOString(),result:'failed',tasks:[
+    {name:'日常奖励领取',status:reward},{name:'售卖弹性物资',status:'failed'},{name:'关闭游戏',status:'succeeded'}
+  ]}]));
+  await complete(f,'endfield');
+  if(reward==='succeeded'){assert.equal(r.status,'success');assert.match(r.taskWarning,/售卖弹性物资/);assert.deepEqual(alerts,[]);}
+  else {assert.equal(r.status,'failed');assert.deepEqual(alerts,['endfield']);}
+ }
+});

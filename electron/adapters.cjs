@@ -74,7 +74,7 @@ async function conflictingProcesses(configs) {
   const output=await ps(`[Console]::OutputEncoding=[Text.Encoding]::UTF8; $targets=@(${paths.map(quote).join(',')}); $r=@(Get-CimInstance Win32_Process | Where-Object {$_.ExecutablePath -and $targets -contains $_.ExecutablePath} | Select-Object ProcessId,Name); ConvertTo-Json -InputObject @($r) -Compress`);
   return JSON.parse(output||'[]');
 }
-function logFiles(config){const dir=path.dirname(config.path);const sub=config.id==='genshin'?'log':config.id==='arknights'?'debug':config.id==='endfield'?'debug':'logs';const folder=path.join(dir,sub);if(!fs.existsSync(folder))return [];const names=config.id==='arknights'?['gui.bak.log','gui.log'].filter(name=>fs.existsSync(path.join(folder,name))):fs.readdirSync(folder).filter(n=>n.endsWith('.log'));return names.map(n=>path.join(folder,n));}
+function logFiles(config){const dir=path.dirname(config.path);const sub=config.id==='genshin'?'log':config.id==='arknights'?'debug':config.id==='endfield'?'debug':config.id==='starrail'&&fs.existsSync(path.join(dir,'userdata','logs'))?'userdata/logs':'logs';const folder=path.join(dir,sub);if(!fs.existsSync(folder))return [];const names=config.id==='arknights'?['gui.bak.log','gui.log'].filter(name=>fs.existsSync(path.join(folder,name))):fs.readdirSync(folder).filter(n=>n.endsWith('.log'));return names.map(n=>path.join(folder,n));}
 function logOffsets(config) {
   return Object.fromEntries(logFiles(config).map(file => {
     const {size, birthtimeMs} = fs.statSync(file);
