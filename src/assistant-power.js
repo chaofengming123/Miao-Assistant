@@ -1,3 +1,8 @@
+function maaStageOptions(choices,value,hide=false){
+  const options=choices.filter(c=>c.open||!hide||c.value===value);
+  if(!options.some(c=>c.value===value))options.push({value,label:value+' · 原配置',open:true});
+  return options.map(c=>`<option value="${esc(c.value)}" ${c.value===value?'selected':''}>${esc(c.label)}${c.open?'':' · 今日未开放'}</option>`).join('');
+}
 function mountAssistantPower() {
   if (settingGame === 'starrail') return mountMarch7thPower();
   const form = $('#game-form');
@@ -27,11 +32,11 @@ function mountAssistantPower() {
   function render(data, selected) {
     view = data;
     target = data.targets.find(item => item.id === selected) ?? data.targets[0];
-    body.innerHTML = `<p class="assistant-power-profile">${esc(data.profile)}</p>
-      ${target ? `<label class="field"><span>要编辑的任务</span><select aria-label="要编辑的任务" data-native-target>
+    body.innerHTML = `${id==='arknights'?'':'<p class="assistant-power-profile">'+esc(data.profile)+'</p>'}
+      ${target ? `<label class="field"><span>任务</span><select aria-label="要编辑的任务" data-native-target>
         ${data.targets.map(item => `<option value="${esc(item.id)}" ${item === target ? 'selected' : ''}>${esc(item.label)}</option>`).join('')}
       </select></label><div data-native-editor></div>
-      <div class="form-actions"><button type="button" class="small primary" data-native-save>保存清体力设置</button></div>` :
+      <div class="form-actions"><button type="button" class="small primary" data-native-save>保存设置</button></div>` :
       `<p class="panel-desc">${esc(data.empty)}</p>`}`;
     if (target) updateEditor();
   }
@@ -40,11 +45,23 @@ function mountAssistantPower() {
   const valueFor = (field, draft) => Object.hasOwn(draft, field.id) ? draft[field.id] : field.value;
 
   function updateEditor() {
+    const advanced=body.querySelector('[data-advanced]')?.open;
     const draft = getDraft();
     rendered = assistantPowerFields(target.fields, draft);
     $('[data-native-editor]', body).innerHTML = `<div class="form-grid assistant-power-fields">${rendered.map((field, index) => {
       const value = valueFor(field, draft);
-      const input = assistantPowerInput(field, index, value);
+      let input = assistantPowerInput(field, index, value);
+      if(field.maaRewards){
+        const get=key=>valueFor(rendered.find(f=>f.id===key),draft);
+        const manual=get('IsStageManually');
+        const choices=rendered.find(f=>f.id==='stage').choices;
+        const hide=get('HideUnavailableStage')&&!get('UseOptionalStage')&&!get('UseWeeklySchedule');
+        if(field.id==='stage'&&!manual)input=`<label class="field"><span>首选关卡</span><select aria-label="首选关卡" data-native-field="${index}" data-stage>${maaStageOptions(choices,value,hide)}</select></label>`;
+        if(field.id==='optional'&&!manual){
+          const codes=value.split('\n').filter(Boolean);
+          input=codes.concat('').map((code,i)=>`<label class="field"><span>备选关卡 ${i+1}</span><select data-optional="${i}" aria-label="备选关卡 ${i+1}">${maaStageOptions(choices,code).replace('当前 / 上次关卡',code?'移除此项':'添加备选关卡')}</select></label>`).join('');
+        }
+      }
       if (field.maaRewards) return `<div class="field full">${input}<div data-maa-reward="${index}" aria-live="polite"></div></div>`;
       if (!field.rewardLabel) return input;
       const fallback = rendered.find(item => item.id === field.rewardFallback);
@@ -52,6 +69,14 @@ function mountAssistantPower() {
       return `<div class="field ${field.kind === 'multiple' ? 'full' : ''}">${input}${detail}</div>`;
     }).join('')}</div>
       ${target.hint ? `<small class="march7th-power-hint">${esc(target.hint)}</small>` : ''}`;
+    if(id==='arknights'){
+      const grid=$('.assistant-power-fields',body);
+      const details=document.createElement('details');
+      details.className='field full';details.dataset.advanced='';details.open=!!advanced;
+      details.innerHTML='<summary>更多作战设置</summary><div class="form-grid"></div>';
+      [...grid.children].slice(2).forEach(el=>details.lastChild.append(el));
+      grid.append(details);
+    }
     updateSave();
     updateStageRewards();
   }
@@ -140,9 +165,16 @@ function mountAssistantPower() {
       show('');
       return;
     }
+    if(event.type==='change' && input.matches('[data-optional]')){
+      const draft=getDraft();
+      const codes=valueFor(rendered.find(f=>f.id==='optional'),draft).split('\n').filter(Boolean);
+      codes[Number(input.dataset.optional)]=input.value;
+      draft.optional=codes.filter(Boolean).join('\n');
+      drafts.set(target.id,draft);updateEditor();return;
+    }
     if (!input.matches('[data-native-field]')) return;
     const field = rendered[Number(input.dataset.nativeField)];
-    const branch = ['toggle', 'select', 'multiple'].includes(field.kind);
+    const branch = input.matches('[data-stage]') || ['toggle', 'select', 'multiple'].includes(field.kind);
     if (branch !== (event.type === 'change')) return;
     const draft = getDraft();
     if (field.kind === 'toggle') draft[field.id] = input.checked;
@@ -165,7 +197,11 @@ function mountAssistantPower() {
     if (event.target.matches('[data-native-save]')) void submit();
   });
   read.addEventListener('click', () => void load());
-  panel.addEventListener('maa-rewards-updated', updateStageRewards);
+  panel.addEventListener('maa-rewards-updated', () => {
+    if(!drafts.size&&view&&!read.disabled)void load();
+    else updateStageRewards();
+    taskQueue?.refreshIfClean();
+  });
   $('[data-reward-catalog]', panel).addEventListener('click', () => void openRewardCatalog(id));
   if (id === 'arknights' || id === 'endfield') {
     taskQueue = mountAssistantTaskQueue(id, panel, (addedFight, keyMap) => {

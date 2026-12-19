@@ -186,16 +186,58 @@ test('MaaEnd 领奖后个别任务失败保留完成及警告，领奖失败仍�
  const fs=require('node:fs'),path=require('node:path');
  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'da-end-'));
  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));fs.mkdirSync(path.join(dir,'history'));
- for(const reward of ['succeeded','failed']){
+ for(const [reward,result] of [['succeeded','failed'],['failed','failed'],['succeeded','succeeded'],['succeeded','success']]){
   const f=fixture(t),alerts=[];f.q.on('daily-failed',r=>alerts.push(r.game));
   f.q.enqueue(['endfield']);await settle();
   const r=f.q.run;r.config.path=path.join(dir,'MaaEnd.exe');r.triggerEvidence={instanceId:'test'};
   f.api.readNewLogs=()=>JSON.stringify({time:new Date().toISOString(),message:'Tasker.Task.Failed'});
-  fs.writeFileSync(path.join(dir,'history/test.json'),JSON.stringify([{startedAt:r.started,endedAt:new Date().toISOString(),result:'failed',tasks:[
-    {name:'日常奖励领取',status:reward},{name:'售卖弹性物资',status:'failed'},{name:'关闭游戏',status:'succeeded'}
+  fs.writeFileSync(path.join(dir,'history/test.json'),JSON.stringify([{startedAt:r.started,endedAt:new Date().toISOString(),result,tasks:[
+    {name:'日常奖励领取',status:reward},{name:'基质刷取',status:result==='failed'?'failed':'succeeded'},{name:'关闭游戏',status:'succeeded'}
   ]}]));
   await complete(f,'endfield');
-  if(reward==='succeeded'){assert.equal(r.status,'success');assert.match(r.taskWarning,/售卖弹性物资/);assert.deepEqual(alerts,[]);}
+  if(reward==='succeeded'){assert.equal(r.status,'success');if(result==='failed')assert.match(r.taskWarning,/基质刷取/);else assert.ok(!r.taskWarning);assert.deepEqual(alerts,[]);}
   else {assert.equal(r.status,'failed');assert.deepEqual(alerts,['endfield']);}
  }
+});
+
+test('各助手取得启动回执后只通知一次，接管已有任务不重复通知',async t=>{
+ for(const game of ['genshin','starrail','endfield','arknights','custom','existing']){
+  const f=fixture(t),events=[];
+  if(game==='custom'){
+   f.state.games.push({...f.state.games[0],id:game,custom:true});
+   f.api.launch=async()=>({pid:1,exited:new Promise(()=>{})});
+  }
+  if(game==='existing')f.api.trigger=async()=>({clicked:true,alreadyRunning:true});
+  f.q.on('daily-started',r=>events.push(r.game));
+  f.q.enqueue([game==='existing'?'endfield':game]);
+  assert.deepEqual(events,[]);
+  await settle();
+  await f.q.poll(f.q.run.id);
+  assert.deepEqual(events,game==='existing'?[]:[game]);
+ }
+});
+test('MaaEnd 当前实例仍在执行时，窗口缺失或截图失败不报十分钟未确认',async t=>{
+ const f=fixture(t);
+ f.api.trigger=async()=>({clicked:true,instanceId:'current'});
+ f.q.enqueue(['endfield']);await settle();
+ const r=f.q.run,ctx=f.q.contexts.get(r.id),calls=[];
+ r.started=new Date(Date.now()-700000).toISOString();
+ f.api.hasActiveTask=async(c,id)=>{calls.push(id);return true;};
+ await f.q.watchRun(r,ctx);
+ assert.ok(!r.failureReason);
+ r.gameSeen=true;ctx.lastActivity=0;
+ await f.q.watchRun(r,ctx);
+ assert.deepEqual(calls,['current','current']);
+ assert.ok(!r.failureReason);
+ f.api.hasActiveTask=async()=>false;
+ ctx.lastActivity=Date.now()-700000;
+ await f.q.watchRun(r,ctx);
+ assert.match(r.failureReason,/10 分钟/);
+});
+
+test('锁屏只放行 MAA，解锁后恢复前台且不重复',async t=>{
+ const f=fixture(t);f.q.screenLocked=true;f.q.enqueue(['genshin','arknights','endfield']);await settle();
+ assert.deepEqual(f.launched,['arknights']);
+ f.q.screenLocked=false;f.q.pump();f.q.pump();await settle();
+ assert.deepEqual(f.launched,['arknights','genshin']);
 });

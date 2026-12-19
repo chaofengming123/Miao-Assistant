@@ -30,10 +30,11 @@ function mountAssistantTaskQueue(id, after, onSaved) {
       body.innerHTML = '<p class="panel-desc">当前没有可编辑的助手队列。</p>';
       return;
     }
+    const expanded = body.querySelector('[data-task-list]')?.open;
     const current = rows();
     const choices = scope.choices.filter(choice => !choice.single || !current.some(row => row.type === choice.type));
     const changed = drafts.has(scope.id);
-    body.innerHTML = `<p class="assistant-power-profile">${id === 'arknights' ? `MAA 方案 · ${esc(scope.label)}` : 'MaaEnd 按实例保存队列'}</p>
+    body.innerHTML = `
       ${id === 'endfield' ? `<label class="field"><span>任务实例</span><select aria-label="任务实例" data-queue-scope>
         ${view.scopes.map(item => `<option value="${esc(item.id)}" ${item.id === scope.id ? 'selected' : ''}>${esc(item.label)}${item.active ? '（当前运行）' : ''}</option>`).join('')}
       </select></label>` : ''}
@@ -47,16 +48,30 @@ function mountAssistantTaskQueue(id, after, onSaved) {
           <button type="button" class="icon ghost" data-queue-remove aria-label="删除 ${esc(row.label)}" ${busy ? 'disabled' : ''}>${icon('close')}</button>
         </div></li>`).join('')}</ol>
       ${current.length ? '' : '<p class="panel-desc">这个队列还没有任务。</p>'}
-      ${choices.length ? `<details class="assistant-power-add"><summary>添加任务</summary>
+      ${choices.length ? `<details class="assistant-power-add"><summary>＋ 添加任务</summary>
         <div class="form-grid"><label class="field"><span>任务类型</span><select aria-label="任务类型" data-queue-type>
           ${choices.map(item => `<option value="${esc(item.type)}">${esc(item.label)}</option>`).join('')}
         </select></label><label class="field"><span>任务名称</span><input data-queue-name maxlength="80" placeholder="留空沿用任务名称"></label></div>
+        ${view.stages?`<div data-new-fight ${choices[0]?.type==='Fight'?'':'hidden'}><label class="field"><span>关卡</span><select data-new-stage aria-label="新增作战关卡">${maaStageOptions(view.stages,'',true)}</select></label></div>`:''}
         <label class="checkline assistant-power-enable"><input type="checkbox" data-queue-new-enable>加入后启用</label>
         <div class="form-actions"><button type="button" class="small" data-queue-add ${busy ? 'disabled' : ''}>加入队列</button></div>
       </details>` : ''}
       <div class="form-actions"><button type="button" class="small primary" data-queue-save ${!changed || busy || view.busy ? 'disabled' : ''}>保存队列</button>
         ${changed ? `<button type="button" class="small ghost" data-queue-undo ${busy ? 'disabled' : ''}>撤销修改</button>
-        <small>新增、删除和排序在保存后生效。</small>` : '<small>拖动任务或用上下箭头调整顺序。</small>'}</div>`;
+        ` : ''}</div>`;
+    if(id==='arknights'){
+      const list=$('.assistant-task-list',body);
+      const add=$('.assistant-power-add',body);
+      const actions=body.lastElementChild;
+      const details=document.createElement('details');
+      details.dataset.taskList='';
+      details.open=expanded||changed;
+      details.innerHTML='<summary>任务顺序 · '+current.length+' 项</summary>';
+      list.before(details);
+      details.append(list);
+      if(add)details.before(add);
+      actions.hidden=!changed;
+    }
   }
 
   function accept(data, wanted) {
@@ -82,7 +97,7 @@ function mountAssistantTaskQueue(id, after, onSaved) {
   async function save() {
     if (busy || !drafts.has(scope.id)) return;
     const selected = scope.id;
-    const edits = rows().map(({key, type, name, enabled}) => key === undefined ? {type, name, enabled} : {key, enabled});
+    const edits = rows().map(({key, type, name, enabled, stage}) => key === undefined ? {type, name, enabled, stage} : {key, enabled});
     busy = true;
     read.disabled = true;
     render();
@@ -109,7 +124,9 @@ function mountAssistantTaskQueue(id, after, onSaved) {
   body.addEventListener('change', event => {
     if (busy) return;
     const input = event.target;
-    if (input.matches('[data-queue-scope]')) {
+    if(input.matches('[data-queue-type]') && view.stages){
+      $('[data-new-fight]',body).hidden=input.value!=='Fight';
+    } else if (input.matches('[data-queue-scope]')) {
       scope = view.scopes.find(row => row.id === input.value);
       render();
       show('');
@@ -131,6 +148,10 @@ function mountAssistantTaskQueue(id, after, onSaved) {
       if (!choice) return;
       const name = $('[data-queue-name]', body).value.trim();
       const row = {type: choice.type, label: name || choice.label, name, pre: !!choice.pre, enabled: $('[data-queue-new-enable]', body).checked};
+      if(view.stages && choice.type==='Fight'){
+        row.stage=$('[data-new-stage]',body).value;
+        row.detail=row.stage||'当前 / 上次关卡';
+      }
       const changed = [...rows(), row].sort((a, b) => Number(!!b.pre) - Number(!!a.pre));
       changeRows(changed);
     }

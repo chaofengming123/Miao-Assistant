@@ -35,6 +35,10 @@ test('两款助手沿用 BetterGI 的私聊和群聊，发送正文并要求 QQ 
   assert.match(requests[1].body.content, /^【喵办】明日方舟日常完成.*\n.*\nMAA 已报告本轮任务全部完成/);
   assert.match(requests[4].body.content, /终末地日常完成.*\n.*\n游戏已退出，MaaEnd 已关闭/);
   assert.doesNotMatch(JSON.stringify(requests[1].body), /test-secret|test-token/);
+  const {notifyQqStart}=require('../electron/qq-notifications.cjs');
+  await notifyQqStart({config:{name:'终末地',assistant:'MaaEnd'}},executable,fetcher);
+  assert.equal(requests.length,9);
+  for(const req of requests.slice(7))assert.match(req.body.content,/终末地 · MaaEnd 开始执行/);
   await assert.rejects(notifyQqCompletion(run, executable, async url => {
     if (url.includes('getAppAccessToken')) return Response.json({access_token:'test-token'});
     if (url.includes('/groups/')) return Response.json({code:123, message:'private diagnostic'}, {status:403});

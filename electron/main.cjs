@@ -28,7 +28,7 @@ const {StartupRun,configuredOrder}=require('./startup-run.cjs');
 const {MaaEndControl}=require('./maaend-control.cjs');
 const gameWindow=require('./game-window.cjs');
 const {AssistantUpdates}=require('./assistant-updates.cjs');
-const {notifyQqCompletion,notifyQqFailure}=require('./qq-notifications.cjs');
+const {notifyQqStart,notifyQqCompletion,notifyQqFailure}=require('./qq-notifications.cjs');
 const {march7thStatus}=require('./march7th-control.cjs');
 const {saveCustom,removeCustom}=require('./custom-assistants.cjs');
 const onDesktop=process.platform==='win32'&&!smoke&&!configurationOnly&&!settingsPreview&&!testMode;
@@ -109,12 +109,13 @@ function syncRewardWatchers(){
   }
 }
 
-function sendDailyQq(run,failure=false){
-  if(run.config?.custom)return;
-  if(!failure&&(store.state.settings.qqCompletion===false||!['arknights','endfield'].includes(run.game)))return;
+function sendDailyQq(run,kind="完成"){
+  if(kind==='开始'){if(store.state.settings.qqStart===false)return;}
+  else if(run.config?.custom)return;
+  if(kind==='完成'&&(store.state.settings.qqCompletion===false||!['arknights','endfield'].includes(run.game)))return;
   const betterGi=store.state.games.find(game=>game.id==='genshin')?.path;
-  const sending=(failure?notifyQqFailure:notifyQqCompletion)(run,betterGi)
-    .catch(error=>(failure?'QQ 失败通知未送达：':'QQ 完成通知未送达：')+error.message)
+  const sending=({开始:notifyQqStart,失败:notifyQqFailure,完成:notifyQqCompletion}[kind])(run,betterGi)
+    .catch(error=>'QQ '+kind+'通知未送达：'+error.message)
     .then(message=>{if(message){queue.log(run,message);queue.commit();}})
     .catch(()=>{}).finally(()=>pendingQq.delete(sending));
   pendingQq.add(sending);
@@ -155,7 +156,7 @@ const snapshot=()=>{
   });
   const time=Date.now();
   s.days=Object.fromEntries(s.games.map(g=>[g.id,{day:gameDay(g,time),...(daily[dailyKey(g,time)]||{status:'unknown'})}]));
-  s.dataPath=app.getPath('userData');s.isAdministrator=admin;s.settingsPreview=settingsPreview;s.commandStatus=commandStatus;s.appVersion=app.getVersion();return s;};
+  s.dataPath=app.getPath('userData');s.isAdministrator=admin;s.settingsPreview=settingsPreview;s.commandStatus=commandStatus;s.screenLocked=!!queue.screenLocked;s.appVersion=app.getVersion();return s;};
 function reminders(){const due=upcomingReminders(store.state);if(due.length){store.state.reminders.push(...due);store.save();notify('活动截止提醒',due.map(r=>`${r.name} · ${r.kind==='end'?'活动':'兑换'}${r.expired?'已截止':`将在 ${r.hours} 小时内截止`}`).join('\n'));changed();}}
 const mustGame=id=>{const c=store.state.games.find(g=>g.id===id);if(!c)throw new Error('游戏不存在');return c;};
 async function starrailPower(write, selection){
@@ -190,18 +191,18 @@ async function assistantPower(id, change, add=false){
   const game=mustGame(id);
   if(change)await ensureAssistantEditable(game);
   const {readAssistantPower,saveAssistantPower,addMaaTask,powerView}=require('./assistant-power.cjs');
-  const config=readAssistantPower(game);
+  const config=readAssistantPower(game,id==='arknights'?rewardSync().parts:null);
   const added=add?addMaaTask(config,change):null;
   const saved=added||change&&saveAssistantPower(config,change);
-  return {...powerView(saved?readAssistantPower(game):config),busy:powerBusy(id),added};
+  return {...powerView(saved?readAssistantPower(game,id==='arknights'?rewardSync().parts:null):config),busy:powerBusy(id),added};
 }
 async function assistantTaskQueue(id, change){
   const game=mustGame(id);
   if(change)await ensureAssistantEditable(game);
   const {readTaskQueue,taskQueueView,saveTaskQueue}=require('./assistant-task-queue.cjs');
-  const config=readTaskQueue(game);
+  const config=readTaskQueue(game,id==='arknights'?rewardSync().parts:null);
   const result=change?saveTaskQueue(config,change):{};
-  return {...taskQueueView(change?readTaskQueue(game):config),busy:powerBusy(id),...result};
+  return {...taskQueueView(change?readTaskQueue(game,id==='arknights'?rewardSync().parts:null):config),busy:powerBusy(id),...result};
 }
 async function deskAction(action,p){
   switch(action){
@@ -240,7 +241,7 @@ async function deskAction(action,p){
       try{new Intl.DateTimeFormat('en',{timeZone:c.timezone});}catch{throw new Error('时区无效');}
       if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(c.reset))throw new Error('刷新时间无效');
       if(!c.server.trim())throw new Error('服务器不能为空');
-      c.timeout=Math.max(1,Math.min(1440,Number(p.timeout)||120));c.checked=null;c.verifiedFingerprint='';Object.assign(original,c);for(const item of store.state.queue.pending.filter(x=>x.game===p.id)){const run=store.state.runs.find(r=>r.id===item.id);if(run)run.config=structuredClone(c);}store.save();changed();return true;}
+      c.timeout=Math.max(1,Math.min(1440,Number(p.timeout)||original.timeout||120));c.checked=null;c.verifiedFingerprint='';Object.assign(original,c);for(const item of store.state.queue.pending.filter(x=>x.game===p.id)){const run=store.state.runs.find(r=>r.id===item.id);if(run)run.config=structuredClone(c);}store.save();changed();return true;}
     case 'inspect':{const c=mustGame(p);c.checked=await adapters.inspect(c);if(c.checked.version)c.versionDetected=c.checked.version;if(!c.profile&&c.checked.currentProfile)c.profile=c.checked.currentProfile;if(!c.gamePath&&c.checked.gamePath)c.gamePath=c.checked.gamePath;if(c.id==='starrail')c.profile='完整运行';store.save();changed();return c.checked;}
     case 'verify':{const c=mustGame(p);if(!c.checked?.exists||c.checked.issues.length)throw new Error('请先完成检查并处理提示');c.verifiedFingerprint=c.checked.fingerprint;c.verifiedAt=new Date().toISOString();store.save();changed();return true;}
     case 'setup-done':store.state.setup=true;store.save();changed();return true;
@@ -257,7 +258,7 @@ async function deskAction(action,p){
     case 'cleanup-endfield':return queue.retryCleanup(p);
     case 'reorder-queue':queue.reorder(p.id,p.delta);return true;
     case 'order':if(!Array.isArray(p)||p.length!==store.state.games.length||new Set(p).size!==p.length||!p.every(id=>store.state.games.some(g=>g.id===id)))throw new Error('顺序无效');store.state.order=p;store.save();changed();return true;
-    case 'settings':{const v=store.state.settings;for(const k of ['quickRunAll','skipCompleted','pauseOnFailure','notifications','qqCompletion','qqRewardImages','qqCommands','openAtLogin','autoRunOnOpen','officialSync'])if(typeof p[k]==='boolean')v[k]=p[k];if(p.reminderHours)v.reminderHours=p.reminderHours.filter(h=>[72,24,6].includes(h));if(p.openAtLogin!==undefined)applyStartup();if(p.qqCommands!==undefined)updateCommands();store.save();changed();if(p.officialSync)void officialSync.sync();return true;}
+    case 'settings':{const v=store.state.settings;for(const k of ['quickRunAll','skipCompleted','pauseOnFailure','notifications','qqStart','qqCompletion','qqRewardImages','qqCommands','openAtLogin','autoRunOnOpen','officialSync'])if(typeof p[k]==='boolean')v[k]=p[k];if(p.reminderHours)v.reminderHours=p.reminderHours.filter(h=>[72,24,6].includes(h));if(p.openAtLogin!==undefined)applyStartup();if(p.qqCommands!==undefined)updateCommands();store.save();changed();if(p.officialSync)void officialSync.sync();return true;}
     case 'sync-official':return officialSync.sync(true);
     case 'save-event':{const e=validateEvent(p,store.state.games);const index=store.state.events.findIndex(x=>x.id===e.id);if(index>=0){const old=store.state.events[index];store.state.events[index]={...old,...e,image:p.image===undefined?old.image:e.image,imageManual:p.image!==undefined||old.imageManual,rewardsManual:old.rewardsManual||e.rewards!==(old.rewards||'')};}else store.state.events.push(e);store.save();changed();reminders();return true;}
     case 'delete-event':store.state.events=store.state.events.filter(e=>e.id!==p);store.save();changed();return true;
@@ -288,9 +289,14 @@ app.whenReady().then(async()=>{
     }
   }
   Menu.setApplicationMenu(null);app.setAppUserModelId('local.dailyassistant.app');if(app.isPackaged&&!testMode&&!smoke&&!settingsPreview&&process.env.PORTABLE_EXECUTABLE_FILE){const clean=()=>{try{const file=process.env.PORTABLE_EXECUTABLE_FILE;require('./maintenance.cjs').pruneReleases(file,app.getVersion());const legacy=path.join(path.dirname(file),'dist');if(fs.existsSync(legacy)){require('./maintenance.cjs').pruneReleases(file,app.getVersion(),legacy);if(!fs.readdirSync(legacy).length)fs.rmdirSync(legacy);}}catch{}};clean();setInterval(clean,30000).unref();}
-  maaEndControl=new MaaEndControl({createWindow:()=>new BrowserWindow({show:false,width:1300,height:900,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false,partition:'maaend-control'}})});adapters.setMaaEndControl(maaEndControl);store=new Store(path.join(app.getPath('userData'),'daily-desk.sqlite'),{legacyFile:onDesktop?path.join(app.getPath('appData'),'daily-game-desk','daily-desk.sqlite'):undefined});const queueApi=process.env.DESK_DATA_DIR?{...adapters,inspect:async c=>{const result=await adapters.inspect(c);return {...result,issues:[...result.issues,'界面验证模式不会启动真实游戏助手']};}}:adapters;assistantUpdates=new AssistantUpdates(store,adapters,changed);if(!testMode&&!smoke&&!configurationOnly){queueApi.ensureUpdates=(c,allowed)=>assistantUpdates.ensure(c,allowed);}queue=new Queue(store,queueApi);queue.on('change',changed);if(!testMode&&!smoke&&!configurationOnly){queue.on('daily-completed',sendDailyQq);queue.on('daily-failed',run=>sendDailyQq(run,true));}queue.on('batch-finished',()=>notify('日常队列已结束','可在运行记录中核对各游戏结果。'));
+  maaEndControl=new MaaEndControl({createWindow:()=>new BrowserWindow({show:false,width:1300,height:900,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false,partition:'maaend-control'}})});adapters.setMaaEndControl(maaEndControl);store=new Store(path.join(app.getPath('userData'),'daily-desk.sqlite'),{legacyFile:onDesktop?path.join(app.getPath('appData'),'daily-game-desk','daily-desk.sqlite'):undefined});const queueApi=process.env.DESK_DATA_DIR?{...adapters,inspect:async c=>{const result=await adapters.inspect(c);return {...result,issues:[...result.issues,'界面验证模式不会启动真实游戏助手']};}}:adapters;assistantUpdates=new AssistantUpdates(store,adapters,changed);if(!testMode&&!smoke&&!configurationOnly){queueApi.ensureUpdates=(c,allowed)=>assistantUpdates.ensure(c,allowed);}queue=new Queue(store,queueApi);queue.on('change',changed);if(!testMode&&!smoke&&!configurationOnly){queue.on('daily-started',run=>sendDailyQq(run,'开始'));queue.on('daily-completed',sendDailyQq);queue.on('daily-failed',run=>sendDailyQq(run,'失败'));}queue.on('batch-finished',()=>notify('日常队列已结束','可在运行记录中核对各游戏结果。'));
   if(nativeHelper)queueApi.checkGameDisplay=config=>gameWindow.checkGameDisplay(config,nativeHelper);
-  if(onDesktop)queue.on('change',keepCurrentDisplayAwake);
+  if(onDesktop){
+    queue.on('change',keepCurrentDisplayAwake);
+    queue.screenLocked=powerMonitor.getSystemIdleState(1)==='locked';
+    powerMonitor.on('lock-screen',()=>{queue.screenLocked=true;changed();});
+    powerMonitor.on('unlock-screen',()=>{queue.screenLocked=false;queue.pump();changed();});
+  }
   wakeStatus('queue ready');
   if(nativeHelper&&!testMode&&!configurationOnly&&!smoke&&!settingsPreview){
     queueApi.sampleScreen=run=>require("./reward-images.cjs").capture(run,0,nativeHelper,adapters.localConfig,require('electron').nativeImage,true);
@@ -328,7 +334,11 @@ app.whenReady().then(async()=>{
     try{await deskAction('discover');}catch{}
     if(win.isDestroyed())return;
   }
-  if(onDesktop)setTimeout(syncMaaRewards,2000).unref();
+  if(onDesktop){
+    const maa=store.state.games.find(g=>g.id==='arknights');
+    if(maa?.path)try{require('./assistant-task-queue.cjs').readTaskQueue(maa,rewardSync().parts);}catch{/* Allow setup before MAA is configured. */}
+    setTimeout(syncMaaRewards,2000).unref();
+  }
   if(smoke){await new Promise(r=>setTimeout(r,800));const report=await win.webContents.executeJavaScript(`({title:document.title,text:document.body.innerText,bridge:typeof window.desk,overflow:document.documentElement.scrollWidth>innerWidth})`);fs.writeFileSync(path.join(app.getPath('userData'),'smoke.json'),JSON.stringify(report,null,2));const png=await win.webContents.capturePage();fs.writeFileSync(path.join(app.getPath('userData'),'screenshot.png'),png.toPNG());app.quit();}
   else {if(process.argv.includes('--cleanup-endfield')){const old=queue.activeRuns.find(r=>r.game==='endfield');if(old)void queue.retryCleanup(old.id).catch(e=>queue.unknown(e.message,old.id));}else if(process.argv.includes('--adopt-endfield')){const old=queue.activeRuns.find(r=>r.game==='endfield');if(old)void queue.adoptExisting(old.id).catch(e=>queue.unknown(e.message,old.id));}else if(process.argv.includes('--retry-endfield')){if(!queue.activeRuns.length&&!store.state.queue.pending.length){store.state.queue.paused=false;store.state.queue.pauseAfter=false;store.state.queue.reason='';queue.enqueue(['endfield'],false);}}else if(!settingsPreview&&!remoteLaunch)startupRun.run({testMode:!!process.env.DESK_DATA_DIR});reminders();setInterval(reminders,60000).unref();if(!settingsPreview&&!process.env.DESK_DATA_DIR&&store.state.settings.officialSync)void officialSync.sync();setInterval(()=>{if(!settingsPreview&&store.state.settings.officialSync)void officialSync.sync();},3600000).unref();powerMonitor.on('resume',()=>{for(const r of queue.activeRuns)queue.unknown('电脑从睡眠恢复，请核对助手运行状态',r.id);reminders();changed();});}
 }).catch(error=>{

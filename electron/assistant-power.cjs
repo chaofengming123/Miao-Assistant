@@ -7,8 +7,7 @@ const {rewardResource, rewardNames, leyLineRewards} = require('./assistant-rewar
 
 const weekdays = [['Monday', '周一'], ['Tuesday', '周二'], ['Wednesday', '周三'],
   ['Thursday', '周四'], ['Friday', '周五'], ['Saturday', '周六'], ['Sunday', '周日']];
-const stageChoices = [['Annihilation', '当期剿灭'], ['1-7', '固源岩'], ['CE-6', '龙门币'],
-  ['LS-6', '作战记录'], ['CA-5', '技巧概要'], ['AP-5', '采购凭证'], ['SK-5', '基建材料']];
+const {stageChoices}=require('./maa-stages.cjs');
 // Standard entries in MAA's task picker. MAA fills type-specific defaults on deserialization.
 const maaTaskTypes = new Map([
   ['StartUp', '开始唤醒'], ['Fight', '理智作战'], ['Infrast', '基建换班'],
@@ -107,9 +106,10 @@ function readMaaConfig(root, game) {
   return {...config, nativeProfile, profileName: profile, tasks: nativeProfile.TaskQueue};
 }
 
-function maaPower(root, game) {
+function maaPower(root, game, synced) {
   const config = readMaaConfig(root, game);
   const {tasks, profileName} = config;
+  const choices=stageChoices(game,config.nativeProfile,synced);
   let ordinal = 0;
   const targets = tasks.flatMap((row, index) => {
     if (row?.TaskType !== 'Fight') return [];
@@ -122,8 +122,12 @@ function maaPower(root, game) {
     return [{id: String(index), label: `${label} · ${stages[0] === 'Annihilation' ? '剿灭' : stages[0] || '当前/上次'}`, fields: [
       {...toggle(row, 'IsEnable', '启用此任务'), value: row.IsEnable !== false},
       {id: 'stage', label: '首选关卡', kind: 'text', value: stages[0] ?? '', apply: setMain, maaRewards: true,
-        placeholder: '留空使用当前/上次关卡', pattern: '[A-Za-z0-9@_-]*', choices: stageChoices.map(([value, label]) => choice(value, label))},
-      toggle(row, 'IsStageManually', '手动输入关卡模式'),
+        placeholder: '留空使用当前/上次关卡', pattern: '[A-Za-z0-9@_-]*', choices},
+      toggle(row, 'IsStageManually', '手动输入'),
+      toggle(row, 'HideUnavailableStage', '隐藏未开放关卡'),
+      toggle(row, 'UseCustomAnnihilation', '指定剿灭关卡', [
+        {...select(row,'AnnihilationStage','剿灭关卡',[choice('Annihilation','当期剿灭'),choice('Chernobog@Annihilation','切尔诺伯格'),choice('LungmenOutskirts@Annihilation','龙门外环'),choice('LungmenDowntown@Annihilation','龙门市区')]),value:row.AnnihilationStage||'Annihilation'}
+      ]),
       toggle(row, 'UseOptionalStage', '使用备选关卡', [{id: 'optional', label: '备选关卡（每行一个）', kind: 'textarea',
         value: stages.slice(1).join('\n'), apply: setOptional, pattern: '[A-Za-z0-9@_\\-\\s]*', maaRewards: true}]),
       toggle(row, 'UseWeeklySchedule', '启用周计划', [{id: 'weekdays', label: '运行日期', kind: 'multiple',
@@ -143,13 +147,13 @@ function maaPower(root, game) {
     empty: '这个 MAA 方案还没有理智作战任务。'};
 }
 
-function readAssistantPower(game) {
+function readAssistantPower(game,synced) {
   if (!game.path || !fs.existsSync(game.path) || path.extname(game.path).toLowerCase() !== '.exe') {
     throw new Error('请先在下方保存有效的助手程序路径');
   }
   const root = path.dirname(game.path);
   if (game.id === 'genshin') return bgiPower(root, game);
-  if (game.id === 'arknights') return maaPower(root, game);
+  if (game.id === 'arknights') return maaPower(root, game,synced);
   if (game.id === 'endfield') return maaEndPower(root, jsonConfig, toggle);
   throw new Error('未知的清体力配置');
 }

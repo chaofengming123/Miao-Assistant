@@ -104,3 +104,23 @@ test('MAA 目录按活动时区区分当前关卡，补全同活动的本地关�
   assert.equal(rows.find(row => row.code === 'CA-5').category, 'weekly');
   assert.deepEqual(rows.find(row => row.code === 'Annihilation').groups[0].names, ['合成玉']);
 });
+
+test('MAA 新增理智任务写入首选关卡，活动按版本和开放时间筛选',t=>{
+ const {exe,write,read}=fixture(t,'arknights');
+ const saved=write('config/gui.new.json',{Current:'A',Configurations:{A:{TaskQueue:[]}}});
+ const Activity={UtcStartTime:'2026/12/16 04:00:00',UtcExpireTime:'2026/12/26 04:00:00',TimeZone:8};
+ write('cache/gui/StageActivityV2.json',{Official:{sideStoryStage:{UR:{Activity,MinimumRequired:'v6.14.0',Stages:[{Value:'UR-7',Drop:'123'},{Value:'UR-8',MinimumRequired:'v7.0.0'}]}}}});
+ write('resource/item_index.json',{'123':{name:'炽合金'}});
+ const list=when=>require('../electron/maa-stages.cjs').stageChoices({path:exe,versionDetected:'v6.23.5'},{Gui:{RuntimeSettings:{ClientType:'Bilibili'}}},null,Date.parse(when));
+ const available=list('2026-12-15T20:00:00Z');
+ assert.ok(available.some(s=>s.label==='UR-7 · 炽合金'));
+ assert.ok(!available.some(s=>s.value==='UR-8'));
+ assert.ok(!available.find(s=>s.value==='CE-6').open);
+ assert.ok(list('2026-12-15T19:59:59Z').find(s=>s.value==='CE-6').open);
+ assert.ok(!list('2026-12-25T20:00:00Z').some(s=>s.value==='UR-7'));
+ const q=read(),draft={revision:q.revision,scope:'A',rows:[{type:'Fight',name:'',enabled:false,stage:'bogus'}]};
+ assert.throws(()=>saveTaskQueue(q,draft),/关卡/);
+ draft.rows[0].stage='1-7';
+ saveTaskQueue(q,draft);
+ assert.deepEqual(saved().Configurations.A.TaskQueue[0].StagePlan,['1-7']);
+});

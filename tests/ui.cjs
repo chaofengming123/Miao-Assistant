@@ -1,17 +1,35 @@
 const {_electron:electron}=require('@playwright/test');const path=require('node:path');const fs=require('node:fs');const assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..'),data=process.env.DESK_QA_DIR||path.join(root,'.qa-ui');fs.mkdirSync(data,{recursive:true});
 let app,window;const errors=[];
-async function launch(){app=await electron.launch({executablePath:require('electron'),args:[root],cwd:root,env:{...process.env,DESK_DATA_DIR:data}});window=await app.firstWindow();window.on('pageerror',e=>errors.push(e.message));await window.waitForSelector('.game-card');await window.waitForSelector('.lane-grid');}
+async function launch(){app=await electron.launch({executablePath:require('electron'),args:[root],cwd:root,env:{...process.env,DESK_DATA_DIR:data}});window=await app.firstWindow();window.on('pageerror',e=>errors.push(e.message));await window.waitForSelector('.game-card');await window.waitForSelector('[data-action=run-all]');}
 async function click(action,id){const locator=window.locator(`[data-action="${action}"]${id?`[data-id="${id}"]`:''}`).first();if(['event-toggle','redeem-toggle','event-edit'].includes(action)){const menu=locator.locator('xpath=ancestor::details');if(await menu.count()&&(await menu.getAttribute('open'))===null)await menu.locator('summary').click();}await locator.click();}
 async function state(){return window.evaluate(()=>window.desk.call('state'));}
 async function waitState(predicate,timeout=60000){const deadline=Date.now()+timeout;while(Date.now()<deadline){const value=await state();if(predicate(value))return value;await new Promise(r=>setTimeout(r,30));}throw new Error('Timed out waiting for application state');}
 async function screenshot(name){await window.screenshot({path:path.join(data,name+'.png')});}
 (async()=>{try{
-  await launch();await waitState(s=>s.games.every(g=>g.path));await screenshot('01-overview');let s=await state();assert.equal(s.games.filter(g=>g.path).length,4,'桌面发现四款助手');
+  await launch();await waitState(s=>s.games.every(g=>g.path));assert.equal(await window.locator('.queue-idle-state').count(),0);await screenshot('01-overview');let s=await state();assert.equal(s.games.filter(g=>g.path).length,4,'桌面发现四款助手');
   await click('wizard');await window.waitForSelector('.wizard-steps');await click('wizard-next');await click('wizard-next');await click('wizard-next');await click('wizard-next');await window.waitForSelector('#game-form');assert.equal(await window.locator('[data-setting=autoRunOnOpen]').isChecked(),true);assert.equal(await window.locator('[data-setting=openAtLogin]').isChecked(),false);await window.locator('[data-setting=autoRunOnOpen]').uncheck();await waitState(s=>s.settings.autoRunOnOpen===false);await window.locator('[data-setting=autoRunOnOpen]').check();await waitState(s=>s.settings.autoRunOnOpen===true);
-  for(const id of ['genshin','arknights','starrail','endfield']){await click('setting-tab',id);await click('inspect',id);await window.waitForSelector('.check-result',{timeout:60000});s=await state();assert.equal(s.games.find(g=>g.id===id).checked.exists,true);}
-  await screenshot('02-settings');s=await state();assert.equal(s.games.find(g=>g.id==='starrail').checked.capabilities.result,true);assert.equal(s.games.find(g=>g.id==='arknights').checked.openAutoRuns,true);
-  await click('setting-tab','genshin');await window.locator('#game-form input[name=profile]').fill('默认配置');await click('save-game');await click('inspect','genshin');await window.waitForSelector('.check-result',{timeout:60000});
+  for(const id of ['genshin','arknights','starrail','endfield']){await click('setting-tab',id);assert.equal(await window.locator('#game-form [name=timezone],#game-form [name=reset],#game-form [type=checkbox],.check-result').count(),0);
+    await window.evaluate(id=>window.desk.call('inspect',id),id);s=await state();assert.equal(s.games.find(g=>g.id===id).checked.exists,true);}
+  await click('setting-tab','arknights');
+  const stage=window.locator('[data-stage]');
+  await stage.waitFor({timeout:10000});
+  assert.ok(await stage.locator('option').count()>10);
+  await stage.selectOption('1-7');
+  await window.locator('[data-advanced] summary').click();
+  await window.getByText('使用备选关卡',{exact:true}).click();
+  await window.locator('[data-optional="0"]').selectOption('CE-6');
+  assert.equal(await window.locator('[data-optional]').count(),2);
+  await window.locator('[data-advanced] summary').click();
+  assert.equal(await window.locator('[data-queue-row]').first().isVisible(),false);
+  await window.locator('.assistant-power-add summary').click();
+  await window.locator('[data-queue-type]').selectOption('Fight');
+  await window.locator('[data-new-stage]').selectOption('1-7');
+  await screenshot('02-settings');
+  await window.locator('[data-queue-add]').click();
+  assert.ok((await window.locator('[data-queue-row]').last().innerText()).includes('1-7'));
+  await window.locator('[data-queue-undo]').click();s=await state();assert.equal(s.games.find(g=>g.id==='starrail').checked.capabilities.result,true);assert.equal(s.games.find(g=>g.id==='arknights').checked.openAutoRuns,true);
+  await click('setting-tab','genshin');await window.locator('#game-form input[name=profile]').fill('默认配置');await click('save-game');await window.evaluate(()=>window.desk.call('inspect','genshin'));
   // Settings stay unverified in UI QA, so no assistant can be launched.
   await window.evaluate(()=>window.desk.call('settings',{notifications:false}));
   await click('nav','overview');await click('daily-modal','genshin');await window.locator('[data-action=daily-set][data-value=done]').click();await waitState(s=>s.days.genshin.status==='done');

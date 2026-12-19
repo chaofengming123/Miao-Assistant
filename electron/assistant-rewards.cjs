@@ -139,4 +139,4 @@ function maaRewardCatalog(exe, client, now = Date.now(), synced) {
     {value: 'other', label: '其他本地关卡'}], defaultFilter: 'recent'};
 }
 
-module.exports = {rewardResource, rewardNames, leyLineRewards, maaStageRewards, maaRewardCatalog};
+module.exports = {maaTime, rewardResource, rewardNames, leyLineRewards, maaStageRewards, maaRewardCatalog};

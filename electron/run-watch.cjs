@@ -65,10 +65,11 @@ function endfieldResult(run){
    const failed=row.tasks.filter(t=>t.status==='failed');
    const daily=row.tasks.filter(t=>/日常奖励领取|领取日常奖励/.test(t.name));
    const closed=row.tasks.some(t=>/关闭游戏/.test(t.name)&&t.status==='succeeded');
-   if(row.result==='success'&&!failed.length)return {};
-   if(row.result==='failed'&&closed&&daily.length&&daily.every(t=>t.status==='succeeded')&&
+   const succeeded=['success','succeeded'].includes(row.result);
+   if(succeeded&&!failed.length&&daily.every(t=>t.status==='succeeded'))return {};
+   if((row.result==='failed'||succeeded)&&closed&&daily.length&&daily.every(t=>t.status==='succeeded')&&
       failed.length&&row.tasks.every(t=>['failed','succeeded','skipped'].includes(t.status))){
-     return {warning:'日常奖励已领取，以下子任务失败：'+failed.map(t=>t.name).join('、').slice(0,120)};
+     return {warning:'日常奖励已领取，未完成的子任务：'+failed.map(t=>t.name).join('、').slice(0,120)};
    }
    return {error:'MaaEnd 本轮任务失败或中断'};
  }catch{return null;}

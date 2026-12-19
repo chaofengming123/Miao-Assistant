@@ -47,3 +47,15 @@
 .reward-catalog-row .task-reward-box { margin-top: 5px; }
 .reward-catalog-pagination { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .reward-catalog-pagination small { margin-right: auto; }
+
+.assistant-power [data-advanced] summary {color:var(--accent);cursor:pointer;font-size:13px}
+.assistant-power [data-advanced] > .form-grid {margin-top:12px}
+.assistant-task-queue [data-new-fight] {margin-top:10px}
+.assistant-power [data-advanced]:not([open]) > div {display:none}
+.assistant-power [data-advanced] select {width:100%}
+.assistant-power [data-native-editor] .field:has([data-optional]) {margin-bottom:8px}
+
+.assistant-task-queue [data-task-list] {margin-top:12px}
+.assistant-task-queue [data-task-list] summary {cursor:pointer;color:var(--text)}
+.assistant-task-queue [data-native-queue] > .form-actions[hidden] {display:none}
+.assistant-task-queue [data-native-queue]:has([data-task-list]) .assistant-power-add {margin:0;padding:0;border:0}

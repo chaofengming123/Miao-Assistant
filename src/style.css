@@ -293,3 +293,5 @@ tbody tr:hover{background:var(--soft)}
 .game-heading h3,.assistant-line b,.setting-tabs button,.order-row .name{overflow-wrap:anywhere}
 #custom-form textarea{resize:vertical;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit;color:inherit}
 #custom-form .form-actions{flex-wrap:wrap}
+
+.latest:empty,.assistant-line small:empty,.panel-desc:empty,.summary-copy p:empty{display:none}

@@ -6,7 +6,7 @@ class Queue extends EventEmitter{
  get s(){return this.store.state;}get activeRuns(){const q=this.s.queue;return [q.active,q.background].filter(Boolean).map(id=>this.s.runs.find(r=>r.id===id)).filter(Boolean);}get run(){return this.activeRuns[0];}get foregroundRun(){return this.s.runs.find(r=>r.id===this.s.queue.active);}find(id){return this.activeRuns.find(r=>r.id===(id||this.run?.id));}
  commit(){this.store.save();this.emit('change');}log(r,message){const at=now();this.store.appendLog?.(r,at,String(message));r.logs.push({at,message:String(message).slice(-12000)});if(r.logs.length>600)r.logs.splice(0,r.logs.length-600);}
  enqueue(ids,skip=false){const q=this.s.queue,added=[],skipped=[],duplicates=[];if(!this.activeRuns.length&&!q.pending.length){q.paused=false;q.pauseAfter=false;q.pauseCause='';q.reason='';}for(const id of ids){const c=this.s.games.find(g=>g.id===id);if(!c)continue;if(q.pending.some(i=>i.game===id)||this.activeRuns.some(r=>r.game===id)){duplicates.push(c.name);continue;}if(skip&&this.s.daily[dailyKey(c)]?.status==='done'){skipped.push(c.name);continue;}const r={id:uid(),game:id,status:'queued',created:now(),started:null,ended:null,error:'',source:'',logs:[],config:structuredClone(c)};this.s.runs.unshift(r);q.pending.push({id:r.id,game:id});added.push(c.name);}if(added.length&&!q.batch)q.batch=uid();this.commit();this.pump();return {added,skipped,duplicates};}
- pump(){const q=this.s.queue;if((q.paused&&q.pauseCause!=='review')||q.pauseAfter)return;for(;;){const index=q.pending.findIndex(i=>i.game==='arknights'?!q.background:!q.active);if(index<0)break;const [item]=q.pending.splice(index,1);q[item.game==='arknights'?'background':'active']=item.id;const r=this.find(item.id);r.status='checking';r.started=now();r.day=gameDay(r.config);this.log(r,r.game==='arknights'?'进入 MAA 后台通道，可与一个前台游戏并行。':'进入前台游戏通道，前台游戏仍严格串行。');this.contexts.set(r.id,{polling:false,absent:0});this.commit();void this.start(r);}}
+ pump(){const q=this.s.queue;if((q.paused&&q.pauseCause!=='review')||q.pauseAfter)return;for(;;){const index=q.pending.findIndex(i=>i.game==='arknights'?!q.background:!q.active&&!this.screenLocked);if(index<0)break;const [item]=q.pending.splice(index,1);q[item.game==='arknights'?'background':'active']=item.id;const r=this.find(item.id);r.status='checking';r.started=now();r.day=gameDay(r.config);this.log(r,r.game==='arknights'?'进入 MAA 后台通道，可与一个前台游戏并行。':'进入前台游戏通道，前台游戏仍严格串行。');this.contexts.set(r.id,{polling:false,absent:0});this.commit();void this.start(r);}}
  alertFailure(r,reason){
   if(r.failureReason||!this.find(r.id))return;
   r.failureReason=reason;this.log(r,'执行失败提醒：'+reason);this.emit('daily-failed',r);this.commit();
@@ -16,6 +16,13 @@ class Queue extends EventEmitter{
   ctx.sampling=true;
   try{
    const time=Date.now();
+   if(r.game==='endfield'&&r.triggered&&r.triggerEvidence?.instanceId&&this.api.hasActiveTask){
+    let active=false;
+    try{active=await this.api.hasActiveTask(r.config,r.triggerEvidence.instanceId);}catch{/* Fall back to window and log evidence. */}
+    if(this.contexts.get(r.id)!==ctx||!this.find(r.id)||['unknown','finishing'].includes(r.status))return;
+    if(active){ctx.lastActivity=ctx.lastActiveTask=time;ctx.frame=null;return;}
+    if(!r.gameSeen&&time-ctx.lastActiveTask<watch.limit)return;
+   }
    if(!r.triggered||(!r.gameSeen&&r.game!=='arknights')){
     if(time-Date.parse(r.started)>=watch.limit)this.alertFailure(r,'启动或更新已等待 10 分钟，尚未确认游戏运行，请检查');
     return;
@@ -61,6 +68,7 @@ class Queue extends EventEmitter{
    const launched=await this.api.launch(c);
    if(!this.find(r.id)||r.status!=='starting')return;
    r.pid=launched.pid;r.launchRequested=true;r.triggered=true;r.status='running';
+   this.emit('daily-started',r);
    this.log(r,'已启动 '+c.assistant+'，进程 '+r.pid);
    const manual=c.completion!=='exitCode';
    r.runtimeNote=manual?'请在操作结束后核对并释放':'等待助手报告退出码';
@@ -102,7 +110,7 @@ class Queue extends EventEmitter{
   const launched=await this.api.launch(c);if(!this.find(r.id)||r.status!=='starting')return;r.pid=launched?.pid;
   if(r.game==='starrail'&&!launched?.reused)this.log(r,'已向三月七图形应用发送完整运行参数 main，启动进程 '+r.pid+'，等待本轮任务回执。');
   this.startTimer(r);
-  const action=this.api.trigger?await this.api.trigger(c):{clicked:true};if(!this.find(r.id)||r.status==='unknown')return;if(!action?.clicked)throw new Error('未取得助手开始操作的确认');r.triggered=true;r.triggerEvidence=action;this.log(r,action.method?('已通过'+action.method+'触发“'+(action.instanceName||'当前实例')+'”'+(action.alreadyRunning?'（已有任务，未重复启动）':'，已取得开始回执。')):action.automatic?'已沿用助手自动执行设置。':'已触发图形界面按钮：'+(action.name||'开始任务'));this.commit();
+  const action=this.api.trigger?await this.api.trigger(c):{clicked:true};if(!this.find(r.id)||r.status==='unknown')return;if(!action?.clicked)throw new Error('未取得助手开始操作的确认');r.triggered=true;r.triggerEvidence=action;if(!action.alreadyRunning)this.emit('daily-started',r);this.log(r,action.method?('已通过'+action.method+'触发“'+(action.instanceName||'当前实例')+'”'+(action.alreadyRunning?'（已有任务，未重复启动）':'，已取得开始回执。')):action.automatic?'已沿用助手自动执行设置。':'已触发图形界面按钮：'+(action.name||'开始任务'));this.commit();
  }catch(e){if(!this.find(r.id))return;if(r.launchRequested)this.unknown('助手启动后需要处理：'+e.message,r.id);else this.finish('failed','启动前检查',e.message,undefined,r.id);}finally{if(context)context.starting=false;}}
  startTimer(r){const ctx=this.contexts.get(r.id);ctx.timer=setInterval(()=>void this.poll(r.id),2000);ctx.timer.unref?.();}
  async poll(id){const r=this.find(id);if(!r)return;const ctx=this.contexts.get(r.id);if(!ctx||ctx.polling||r.status==='unknown'||r.status==='finishing'||(r.game==='arknights'&&!r.triggered))return;ctx.polling=true;
@@ -169,7 +177,7 @@ class Queue extends EventEmitter{
  async completeAfterExit(r){r.status='finishing';r.gameExitAt=now();this.log(r,'连续两次确认本轮游戏进程已退出，关闭助手并核对结果。');this.commit();try{
   if(r.game==='endfield'&&!r.reportedFailure){
     let outcome=watch.endfieldResult(r);
-    for(let n=0;!outcome&&r.triggerEvidence?.instanceId&&n<8;n++){
+    for(let n=0;!outcome&&r.triggerEvidence?.instanceId&&n<24;n++){
       await new Promise(resolve=>setTimeout(resolve,500));
       if(!this.find(r.id)||r.status!=='finishing')return;
       outcome=watch.endfieldResult(r);

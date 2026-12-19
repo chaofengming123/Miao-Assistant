@@ -13,7 +13,7 @@ function taskRows(tasks, {keyFor, labelFor, enabledFor, detailFor}) {
   return rows;
 }
 
-function maaQueue(root, game) {
+function maaQueue(root, game, synced) {
   const config = readMaaConfig(root, game);
   const {nativeProfile, profileName, tasks} = config;
   const rows = taskRows(tasks, {
@@ -22,7 +22,7 @@ function maaQueue(root, game) {
     detailFor: task => task.TaskType === 'Fight' ? (task.StagePlan?.[0] === 'Annihilation' ? '剿灭' : task.StagePlan?.[0] || '当前/上次关卡') : '',
     enabledFor: task => task.IsEnable !== false
   });
-  return {...config, defaultScope: profileName, scopes: [{
+  return {...config, stages:require("./maa-stages.cjs").stageChoices(game,nativeProfile,synced), defaultScope: profileName, scopes: [{
     id: profileName, label: profileName, rows,
     choices: [...maaTaskTypes].map(([type, label]) => ({type, label, single: type === 'StartUp'})),
     create: createMaaTask,
@@ -67,17 +67,17 @@ function endfieldQueue(root) {
   return {...config, defaultScope, scopes};
 }
 
-function readTaskQueue(game) {
+function readTaskQueue(game,synced) {
   if (!game.path || !fs.existsSync(game.path) || path.extname(game.path).toLowerCase() !== '.exe') {
     throw new Error('请先保存有效的助手程序路径');
   }
-  if (game.id === 'arknights') return maaQueue(path.dirname(game.path), game);
+  if (game.id === 'arknights') return maaQueue(path.dirname(game.path), game,synced);
   if (game.id === 'endfield') return endfieldQueue(path.dirname(game.path));
   throw new Error('此助手不支持编辑原生任务队列');
 }
 
-function taskQueueView({revision, defaultScope, scopes}) {
-  return {revision, defaultScope, scopes: scopes.map(({id, label, active, rows, choices, typeOf}) => ({
+function taskQueueView({revision, defaultScope, scopes, stages}) {
+  return {revision, defaultScope, stages, scopes: scopes.map(({id, label, active, rows, choices, typeOf}) => ({
     id, label, active, choices, rows: rows.map(({key, label, enabled, detail, native}) => ({key, label, enabled, detail,
       type: typeOf(native), pre: isPretask(typeOf(native))}))
   }))};
@@ -103,7 +103,12 @@ function saveTaskQueue(config, draft) {
       throw new Error('请检查新增任务的类型和名称');
     }
     if (choice.type === 'Fight') addedFight = String(index);
-    return {native: scope.create(choice.type, row.name.trim(), row.enabled)};
+    const native=scope.create(choice.type, row.name.trim(), row.enabled);
+    if(config.stages && choice.type==='Fight' && row.stage!==undefined){
+      if(!config.stages.some(item=>item.value===row.stage))throw new Error('关卡列表已更新，请重新选择');
+      native.StagePlan=[row.stage];
+    }
+    return {native};
   });
   for (const {type} of scope.choices.filter(choice => choice.single)) {
     const count = updated.filter(row => scope.typeOf(row.native) === type).length;

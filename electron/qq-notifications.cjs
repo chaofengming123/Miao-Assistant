@@ -59,8 +59,14 @@ async function notifyQqCompletion(run, executable, fetcher = fetch) {
   if (!Object.hasOwn(GAME_NAMES, run.game) || run.status !== 'success') return '';
   const end = new Date(run.ended).toLocaleString('zh-CN', {hour12: false});
   const result = run.game === 'arknights' ? 'MAA 已报告本轮任务全部完成' : '游戏已退出，MaaEnd 已关闭';
-  const content = [`【喵办】${GAME_NAMES[run.game]}日常完成`, `完成时间 ${end}`, result, run.taskWarning, run.dayWarning].filter(Boolean).join('\n');
+  const content = [`【喵办】${GAME_NAMES[run.game]}日常完成`, `完成时间 ${end}`, result, run.taskWarning ? "日常奖励已领取，部分子任务未完成，详情见运行记录" : "", run.dayWarning].filter(Boolean).join('\n');
   return sendText(executable,content,fetcher,'完成');
+}
+
+async function notifyQqStart(run,executable,fetcher=fetch){
+  const {name,assistant}=run.config;
+  const time=new Date().toLocaleString('zh-CN',{hour12:false});
+  return sendText(executable,'【喵办】'+name+' · '+assistant+' 开始执行\n开始时间 '+time,fetcher,'开始');
 }
 
 async function notifyQqFailure(run,executable,fetcher=fetch){
@@ -103,4 +109,4 @@ async function sendRewardImage(executable, jpeg, fetcher = fetch) {
   if (!receipt?.id) throw new Error('QQ 未返回图片发送回执');
 }
 
-module.exports = {notifyQqFailure,sendRewardImage, readQqSettings, authorize, notifyQqCompletion};
+module.exports = {notifyQqStart,notifyQqFailure,sendRewardImage, readQqSettings, authorize, notifyQqCompletion};

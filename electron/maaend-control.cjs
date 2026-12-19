@@ -25,7 +25,7 @@ class MaaEndControl{
  async runtime(c){const connection=await this.connection(c),client=this.clients.get(this.key(c));if(client&&!client.window.isDestroyed()){const observed=await client.window.webContents.executeJavaScript(readObserver);const failed=observed.responses.find(r=>!r.ok);if(failed)return {known:false,error:'MaaEnd 启动失败：'+(failed.body?.error||failed.error||failed.status)};}
   const windows=await this.json(connection.base,'/maa/windows?class_regex=UnityWndClass&window_regex=Endfield');if(!Array.isArray(windows))throw new Error('MaaEnd 游戏窗口接口格式变化');return {known:true,present:windows.length>0,pids:windows.map(w=>w.handle),source:'MaaEnd 本机游戏窗口检测'};
  }
- async hasActiveTask(c){const connection=await this.connection(c),s=await this.json(connection.base,'/maa/state');return Object.values(s.instances||{}).some(v=>v.is_running);}
+ async hasActiveTask(c,instanceId){const connection=await this.connection(c),s=await this.json(connection.base,'/maa/state');if(instanceId)return !!s.instances?.[instanceId]?.is_running;return Object.values(s.instances||{}).some(v=>v.is_running);}
  release(c){const key=this.key(c),client=this.clients.get(key);if(client&&!client.window.isDestroyed())client.window.destroy();this.clients.delete(key);}
  dispose(){for(const client of this.clients.values())if(!client.window.isDestroyed())client.window.destroy();this.clients.clear();}
 }
