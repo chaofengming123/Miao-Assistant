@@ -43,6 +43,7 @@ function mountAssistantTaskQueue(id, after, onSaved) {
         <label class="checkline assistant-task-name"><input type="checkbox" data-queue-enable="${index}" ${row.enabled ? 'checked' : ''} ${busy ? 'disabled' : ''}>
           <span>${esc(row.label)}</span>${row.detail ? `<small>${esc(row.detail)}</small>` : ''}${row.pre ? '<small>前置</small>' : ''}${row.key === undefined ? '<small>待添加</small>' : ''}</label>
         <div class="assistant-task-actions">
+          ${row.fields?.length?`<button type="button" class="small ghost" data-task-settings aria-label="设置 ${esc(row.label)}" ${busy?'disabled':''}>${row.changes?'已修改':'设置'}</button>`:''}
           <button type="button" class="icon ghost" data-queue-move="-1" aria-label="上移 ${esc(row.label)}" ${index === 0 || !!current[index - 1].pre !== !!row.pre || busy ? 'disabled' : ''}>${icon('up')}</button>
           <button type="button" class="icon ghost" data-queue-move="1" aria-label="下移 ${esc(row.label)}" ${index === current.length - 1 || !!current[index + 1].pre !== !!row.pre || busy ? 'disabled' : ''}>${icon('down')}</button>
           <button type="button" class="icon ghost" data-queue-remove aria-label="删除 ${esc(row.label)}" ${busy ? 'disabled' : ''}>${icon('close')}</button>
@@ -66,7 +67,7 @@ function mountAssistantTaskQueue(id, after, onSaved) {
       const details=document.createElement('details');
       details.dataset.taskList='';
       details.open=expanded||changed;
-      details.innerHTML='<summary>任务顺序 · '+current.length+' 项</summary>';
+      details.innerHTML='<summary>任务与设置 · '+current.length+' 项</summary>';
       list.before(details);
       details.append(list);
       if(add)details.before(add);
@@ -97,7 +98,7 @@ function mountAssistantTaskQueue(id, after, onSaved) {
   async function save() {
     if (busy || !drafts.has(scope.id)) return;
     const selected = scope.id;
-    const edits = rows().map(({key, type, name, enabled, stage}) => key === undefined ? {type, name, enabled, stage} : {key, enabled});
+    const edits = rows().map(({key, type, name, enabled, stage, changes}) => key === undefined ? {type, name, enabled, stage} : {key, enabled, changes});
     busy = true;
     read.disabled = true;
     render();
@@ -111,6 +112,69 @@ function mountAssistantTaskQueue(id, after, onSaved) {
       onSaved(data.addedFight, data.keyMap);
     } catch (error) { show(powerError(error), true); }
     finally { busy = false; read.disabled = false; render(); }
+  }
+
+  function editTask(index) {
+    const row=rows()[index], revision=view.revision, scopeId=scope.id;
+    const draft={...row.changes};
+    const staged=drafts.has(scopeId);
+    const footer=btn('取消','close','','ghost')+
+      '<button type="button" class="primary" data-apply-task disabled>'+(staged?'应用到队列':'保存设置')+'</button>';
+    modal('任务设置 · '+row.label,'<div data-task-fields class="form-grid"></div><p id="form-error" role="alert"></p>',footer,true);
+    const host=$('[data-task-fields]'), apply=$('[data-apply-task]');
+    let visible;
+    function changes(){
+      return Object.fromEntries(visible.filter(f=>Object.hasOwn(draft,f.id)&&JSON.stringify(draft[f.id])!==JSON.stringify(f.value))
+        .map(f=>[f.id,draft[f.id]]));
+    }
+    function refreshButton(){apply.disabled=view.busy||!Object.keys(changes()).length;}
+    function paint(){
+      visible=assistantPowerFields(row.fields,draft);
+      host.innerHTML=visible.map((f,i)=>{
+        const value=Object.hasOwn(draft,f.id)?draft[f.id]:f.value;
+        if(f.maaRewards&&f.id==='stage'&&!(draft.IsStageManually??row.fields.find(o=>o.id==='IsStageManually')?.value)){
+          return '<label class="field"><span>首选关卡</span><select data-native-field="'+i+'">'+maaStageOptions(f.choices,value)+'</select></label>';
+        }
+        return assistantPowerInput(f,i,value);
+      }).join('');
+      refreshButton();
+    }
+    function update(e){
+      const input=e.target;
+      if(!input.matches('[data-native-field]'))return;
+      const i=Number(input.dataset.nativeField), f=visible[i];
+      const branch=input.matches('select,[type=checkbox]');
+      if(branch!==(e.type==='change'))return;
+      if(f.kind==='toggle')draft[f.id]=input.checked;
+      else if(f.kind==='multiple')draft[f.id]=[...host.querySelectorAll('[data-native-field="'+i+'"]:checked')].map(el=>el.value);
+      else if(f.kind==='select')draft[f.id]=f.choices.find(c=>String(c.value)===input.value).value;
+      else draft[f.id]=f.kind==='number'?input.valueAsNumber:input.value;
+      if(branch){
+        const scroll=host.closest('.modal').scrollTop;
+        paint();
+        [...host.querySelectorAll('[data-native-field="'+i+'"]')].find(el=>el.value===input.value)?.focus({preventScroll:true});
+        host.closest('.modal').scrollTop=scroll;
+      }else refreshButton();
+    }
+    host.addEventListener('input',update);
+    host.addEventListener('change',update);
+    apply.onclick=()=>{
+      if(busy||revision!==view.revision||scope.id!==scopeId||rows()[index]?.key!==row.key){
+        $('#form-error').textContent='队列已更新，请重新打开设置';return;
+      }
+      const patch=changes();
+      for(const input of host.querySelectorAll('[data-native-field]')){
+        if(Object.hasOwn(patch,visible[input.dataset.nativeField].id)&&!input.reportValidity())return;
+      }
+      const edited={...row};
+      if(Object.keys(patch).length)edited.changes=patch;
+      else delete edited.changes;
+      closeModal();
+      changeRows(rows().map((r,i)=>i===index?edited:r));
+      if(!staged)void save();
+      else show('修改将在保存队列后生效');
+    };
+    paint();
   }
 
   function move(from, to) {
@@ -139,7 +203,8 @@ function mountAssistantTaskQueue(id, after, onSaved) {
     const button = event.target.closest('button');
     if (!button || busy) return;
     const index = Number(button.closest('[data-queue-row]')?.dataset.queueRow);
-    if (button.matches('[data-queue-move]')) move(index, index + Number(button.dataset.queueMove));
+    if(button.matches('[data-task-settings]'))editTask(index);
+    else if (button.matches('[data-queue-move]')) move(index, index + Number(button.dataset.queueMove));
     else if (button.matches('[data-queue-remove]')) changeRows(rows().filter((_, i) => i !== index));
     else if (button.matches('[data-queue-undo]')) changeRows(scope.rows);
     else if (button.matches('[data-queue-save]')) void save();

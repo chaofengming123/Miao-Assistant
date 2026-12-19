@@ -124,3 +124,41 @@ test('MAA 新增理智任务写入首选关卡，活动按版本和开放时间�
  saveTaskQueue(q,draft);
  assert.deepEqual(saved().Configurations.A.TaskQueue[0].StagePlan,['1-7']);
 });
+
+test('MAA 编辑指定任务后重排，保留其他设置并拒绝非法字段',t=>{
+  const {write,read}=fixture(t,'arknights');
+  const fight={TaskType:'Fight',StagePlan:['1-7','CE-6'],Series:1,UseStone:false};
+  const saved=write('config/gui.new.json',{Current:'A',Configurations:{A:{TaskQueue:[fight,{TaskType:'Infrast',RoomList:[{Room:'Power',other:3}]},fight]}}});
+  const q=read(),draft={revision:q.revision,scope:'A',rows:[
+    {key:'2',enabled:true,changes:{Series:5,EnableTimesLimit:true,TimesLimit:20,stage:'LS-6'}},
+    {key:'1',enabled:true,changes:{room0:false,DormThreshold:40}},
+    {key:'0',enabled:true,changes:{UseStone:true}}]};
+  assert.throws(()=>saveTaskQueue(q,draft),/检查/);
+  delete draft.rows[2].changes;
+  saveTaskQueue(q,draft);
+  const rows=saved().Configurations.A.TaskQueue;
+  assert.deepEqual(rows[0],{...fight,Series:5,EnableTimesLimit:true,TimesLimit:20,StagePlan:['LS-6','CE-6']});
+  assert.deepEqual(rows[1].RoomList,[{Room:'Power',other:3,IsEnabled:false}]);
+  assert.deepEqual(rows[2],fight);
+});
+test('MaaEnd 同名任务的开关、下拉、多选和联动输入按实例独立保存',t=>{
+  const {write,read}=fixture(t,'endfield');
+  write('interface.json',{task:[{name:'Daily',option:['use','days']}],option:{
+    use:{type:'switch',default_case:'No',cases:[{name:'No'},{name:'Yes',option:['mode']}]},
+    mode:{cases:[{name:'A'},{name:'B',option:['count']}]},
+    count:{type:'input',inputs:[{name:'x',verify:'^[1-9]$'},{name:'y'}]},
+    days:{type:'checkbox',max_count:1,cases:[{name:'Mon'},{name:'Sun'}]}
+  }});
+  const base={taskName:'Daily',enabled:true,optionValues:{other:{value:true}}};
+  const saved=write('config/mxu-MaaEnd.json',{instances:['a','b'].map(id=>({id,tasks:[{...base,id:'1'},{...base,id:'2'}]}))});
+  const q=read(),changes={use:true,mode:'B','count:x':'0','count:y':'ok',days:['Sun']};
+  const draft={revision:q.revision,scope:'a',rows:[{key:'1',enabled:true},{key:'2',enabled:true,changes}]};
+  assert.throws(()=>saveTaskQueue(q,draft),/格式/);
+  changes['count:x']='3';changes.use=false;
+  assert.throws(()=>saveTaskQueue(q,draft),/检查/);
+  changes.use=true;saveTaskQueue(q,draft);
+  const [a,b]=saved().instances;
+  assert.deepEqual(a.tasks[0],b.tasks[0]);
+  assert.deepEqual(b.tasks[1].optionValues,base.optionValues);
+  assert.deepEqual(a.tasks[1].optionValues,{...base.optionValues,use:{type:'switch',value:true},mode:{type:'select',caseName:'B'},count:{type:'input',values:{x:'3',y:'ok'}},days:{type:'checkbox',caseNames:['Sun']}});
+});

@@ -108,15 +108,27 @@ function readMaaConfig(root, game) {
 
 function maaPower(root, game, synced) {
   const config = readMaaConfig(root, game);
-  const {tasks, profileName} = config;
   const choices=stageChoices(game,config.nativeProfile,synced);
+  return maaPlan(config,choices);
+}
+
+function weeklySchedule(row){
+  const schedule=row.WeeklySchedule??{};
+  return toggle(row, 'UseWeeklySchedule', '启用周计划', [{id: 'weekdays', label: '运行日期', kind: 'multiple',
+        choices: weekdays.map(([value, label]) => choice(value, label)),
+        value: weekdays.filter(([day]) => schedule[day] !== false).map(([day]) => day),
+        apply: days => { row.WeeklySchedule = {...schedule, ...Object.fromEntries(weekdays.map(([day]) => [day, days.includes(day)]))}; }}]);
+}
+
+function maaPlan(config,choices){
+  const {tasks, profileName} = config;
   let ordinal = 0;
   const targets = tasks.flatMap((row, index) => {
     if (row?.TaskType !== 'Fight') return [];
     const stages = row.StagePlan ?? [''];
     function setMain(value) { row.StagePlan = [value, ...(row.StagePlan ?? stages).slice(1)]; }
     function setOptional(value) { row.StagePlan = [row.StagePlan?.[0] ?? '', ...value.split(/\r?\n/).map(stage => stage.trim()).filter(Boolean)]; }
-    const schedule = row.WeeklySchedule ?? {};
+
     ordinal++;
     const label = row.Name || `理智作战 ${ordinal}`;
     return [{id: String(index), label: `${label} · ${stages[0] === 'Annihilation' ? '剿灭' : stages[0] || '当前/上次'}`, fields: [
@@ -130,10 +142,7 @@ function maaPower(root, game, synced) {
       ]),
       toggle(row, 'UseOptionalStage', '使用备选关卡', [{id: 'optional', label: '备选关卡（每行一个）', kind: 'textarea',
         value: stages.slice(1).join('\n'), apply: setOptional, pattern: '[A-Za-z0-9@_\\-\\s]*', maaRewards: true}]),
-      toggle(row, 'UseWeeklySchedule', '启用周计划', [{id: 'weekdays', label: '运行日期', kind: 'multiple',
-        choices: weekdays.map(([value, label]) => choice(value, label)),
-        value: weekdays.filter(([day]) => schedule[day] !== false).map(([day]) => day),
-        apply: days => { row.WeeklySchedule = {...schedule, ...Object.fromEntries(weekdays.map(([day]) => [day, days.includes(day)]))}; }}]),
+      weeklySchedule(row),
       toggle(row, 'EnableTimesLimit', '指定挑战次数', [number(row, 'TimesLimit', '挑战次数', 1, 2147483647, 2147483647)]),
       toggle(row, 'UseMedicine', '使用理智药', [number(row, 'MedicineCount', '理智药数量', 0, 999)]),
       toggle(row, 'UseExpiringMedicine', '优先使用临期理智药')
@@ -161,7 +170,7 @@ function readAssistantPower(game,synced) {
 function visibleFields(fields, values) {
   return fields.flatMap(field => {
     const value = Object.hasOwn(values, field.id) ? values[field.id] : field.value;
-    const children = field.kind === 'toggle' && value === true ? field.children ?? [] : [];
+    const children = field.kind === 'toggle' ? (value ? field.children : field.offChildren) ?? [] : [];
     const cases = (field.choices ?? []).filter(c => field.kind === 'select' ? c.value === value :
       field.kind === 'multiple' && Array.isArray(value) && value.includes(c.value));
     return [field, ...visibleFields([...children, ...cases.flatMap(c => c.children ?? [])], values)];
@@ -227,5 +236,5 @@ function powerView(config) {
   return JSON.parse(JSON.stringify({revision, profile, targets, empty, addOptions, taskList}));
 }
 
-module.exports = {readAssistantPower, saveAssistantPower, addMaaTask, powerView, jsonConfig, writePowerConfig,
+module.exports = {weeklySchedule,maaPlan,visibleFields,validValue,readAssistantPower, saveAssistantPower, addMaaTask, powerView, jsonConfig, writePowerConfig,
   readMaaConfig, createMaaTask, maaTaskTypes};

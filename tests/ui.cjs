@@ -12,6 +12,20 @@ async function screenshot(name){await window.screenshot({path:path.join(data,nam
   for(const id of ['genshin','arknights','starrail','endfield']){await click('setting-tab',id);assert.equal(await window.locator('#game-form [name=timezone],#game-form [name=reset],#game-form [type=checkbox],.check-result').count(),0);
     await window.evaluate(id=>window.desk.call('inspect',id),id);s=await state();assert.equal(s.games.find(g=>g.id===id).checked.exists,true);}
   await click('setting-tab','arknights');
+  await window.locator('[data-task-list] summary').click();
+  await window.locator('[data-queue-row]').filter({hasText:'理智作战'}).first().locator('[data-task-settings]').click();
+  await window.locator('[data-task-fields]').getByText('连续作战',{exact:true}).waitFor();
+  await window.locator('[data-task-fields]').getByText('指定材料目标',{exact:true}).click();
+  await window.locator('[data-task-fields]').getByText('目标材料',{exact:true}).waitFor();
+  await click('close');
+  await window.locator('[data-task-list] summary').click();
+  await click('setting-tab','endfield');
+  await window.locator('[data-queue-row]').filter({hasText:'日常奖励领取'}).first().locator('[data-task-settings]').click();
+  await window.locator('[data-task-fields]').getByText('每日任务奖励',{exact:true}).click();
+  assert.equal(await window.locator('[data-apply-task]').isEnabled(),true);
+  await screenshot('endfield-options');
+  await click('close');
+  await click('setting-tab','arknights');
   const stage=window.locator('[data-stage]');
   await stage.waitFor({timeout:10000});
   assert.ok(await stage.locator('option').count()>10);

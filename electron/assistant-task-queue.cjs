@@ -4,6 +4,7 @@ const {randomUUID} = require('node:crypto');
 const {isDeepStrictEqual} = require('node:util');
 const {readMaaConfig, jsonConfig, writePowerConfig, createMaaTask, maaTaskTypes} = require('./assistant-power.cjs');
 const {readInterface, setMaaEndEnabled} = require('./maaend-power.cjs');
+const {maaFields,endFields,applySettings}=require('./task-settings.cjs');
 const isPretask = type => typeof type === 'string' && type.startsWith('__MXU_PRETASK__');
 
 function taskRows(tasks, {keyFor, labelFor, enabledFor, detailFor}) {
@@ -22,9 +23,11 @@ function maaQueue(root, game, synced) {
     detailFor: task => task.TaskType === 'Fight' ? (task.StagePlan?.[0] === 'Annihilation' ? '剿灭' : task.StagePlan?.[0] || '当前/上次关卡') : '',
     enabledFor: task => task.IsEnable !== false
   });
-  return {...config, stages:require("./maa-stages.cjs").stageChoices(game,nativeProfile,synced), defaultScope: profileName, scopes: [{
+  const stages=require('./maa-stages.cjs').stageChoices(game,nativeProfile,synced);
+  return {...config, stages, defaultScope: profileName, scopes: [{
     id: profileName, label: profileName, rows,
     choices: [...maaTaskTypes].map(([type, label]) => ({type, label, single: type === 'StartUp'})),
+    fields:task=>maaFields(task,stages,root),
     create: createMaaTask,
     typeOf: task => task.TaskType,
     toggle: (task, enabled) => ({...task, IsEnable: enabled}),
@@ -57,6 +60,7 @@ function endfieldQueue(root) {
     const choices = [...definitions.values()].filter(task => compatible(task.controller, controller) && compatible(task.resource, instance.resourceName))
       .map(task => ({type: task.name, label: taskName(task), single: isPretask(task.name), pre: isPretask(task.name)}));
     return [{id: instance.id, label: instance.name || instance.id, active: instance.id === defaultScope, rows, choices,
+      fields:task=>endFields(task,spec,definitions.get(task.taskName),controller),
       typeOf: task => task.taskName,
       create: (taskName, customName, enabled) => ({id: randomUUID(), taskName, enabled, expanded: false, optionValues: {},
         ...(customName ? {customName} : {}), ...(controller ? {enabledByController: {[controller]: enabled}} : {})}),
@@ -77,9 +81,9 @@ function readTaskQueue(game,synced) {
 }
 
 function taskQueueView({revision, defaultScope, scopes, stages}) {
-  return {revision, defaultScope, stages, scopes: scopes.map(({id, label, active, rows, choices, typeOf}) => ({
+  return {revision, defaultScope, stages, scopes: scopes.map(({id, label, active, rows, choices, typeOf, fields}) => ({
     id, label, active, choices, rows: rows.map(({key, label, enabled, detail, native}) => ({key, label, enabled, detail,
-      type: typeOf(native), pre: isPretask(typeOf(native))}))
+      fields:JSON.parse(JSON.stringify(fields(native))), type: typeOf(native), pre: isPretask(typeOf(native))}))
   }))};
 }
 
@@ -96,7 +100,8 @@ function saveTaskQueue(config, draft) {
       if (!original.has(row.key) || seen.has(row.key)) throw new Error('队列中的任务已改变，请重新读取');
       seen.add(row.key);
       const previous = original.get(row.key);
-      return {key: row.key, native: previous.enabled === row.enabled ? previous.native : scope.toggle(previous.native, row.enabled)};
+      const edited=applySettings(previous.native,scope.fields,row.changes);
+      return {key: row.key, native: previous.enabled === row.enabled ? edited : scope.toggle(edited,row.enabled)};
     }
     const choice = scope.choices.find(item => item.type === row.type);
     if (!choice || typeof row.name !== 'string' || row.name.length > 80 || /[\r\n]/.test(row.name)) {

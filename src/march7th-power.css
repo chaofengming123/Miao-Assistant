@@ -59,3 +59,9 @@
 .assistant-task-queue [data-task-list] summary {cursor:pointer;color:var(--text)}
 .assistant-task-queue [data-native-queue] > .form-actions[hidden] {display:none}
 .assistant-task-queue [data-native-queue]:has([data-task-list]) .assistant-power-add {margin:0;padding:0;border:0}
+
+[data-task-fields] .checkline.full {grid-column:auto;align-self:center}
+[data-task-fields] .field span {overflow-wrap:anywhere}
+[data-task-fields] select {width:100%}
+[data-task-fields] .assistant-power-options {max-height:190px;overflow:auto}
+.modal:has([data-task-fields]) .modal-footer {position:sticky;bottom:-27px;background:white;padding:14px 0}

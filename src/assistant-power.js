@@ -217,7 +217,7 @@ function assistantPowerFields(fields, draft, seen = new Set()) {
     if (seen.has(field.id)) return [];
     seen.add(field.id);
     const value = Object.hasOwn(draft, field.id) ? draft[field.id] : field.value;
-    const children = field.kind === 'toggle' && value ? field.children ?? [] : [];
+    const children = field.kind === 'toggle' ? (value ? field.children : field.offChildren) ?? [] : [];
     const cases = (field.choices ?? []).filter(item => field.kind === 'select' && item.value === value ||
       field.kind === 'multiple' && value.includes(item.value));
     return [field, ...assistantPowerFields([...children, ...cases.flatMap(item => item.children ?? [])], draft, seen)];
