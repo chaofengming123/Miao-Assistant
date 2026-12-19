@@ -5,7 +5,21 @@ function mountAssistantTaskQueue(id, after, onSaved) {
   panel.innerHTML = `<div class="section-heading"><h3 id="assistant-queue-title">每日任务队列</h3>
     <button type="button" class="small ghost" data-queue-read>${icon('refresh')}重新读取</button></div>
     <div data-native-queue></div><p class="march7th-power-status" role="status" aria-live="polite"></p>`;
-  after.after(panel);
+  if(id==='arknights'){
+    after.before(panel);
+    panel.dataset.maaRewardPanel='';
+    const tools=document.createElement('div');
+    tools.className='power-panel-tools';
+    const catalog=document.createElement('button');
+    catalog.type='button';catalog.className='small';catalog.textContent='副本与掉落';
+    catalog.dataset.rewardCatalog='';
+    catalog.onclick=()=>void openRewardCatalog(id);
+    tools.append(catalog,$('[data-queue-read]',panel));
+    $('.section-heading',panel).append(tools);
+    panel.addEventListener('maa-rewards-updated',()=>{
+      if(!drafts.size&&!read.disabled&&!$('.assistant-power-add[open]',body)&&!$('[data-task-fields]'))void load(true);
+    });
+  }else after.after(panel);
   const body = $('[data-native-queue]', panel);
   const read = $('[data-queue-read]', panel);
   const status = $('.march7th-power-status', panel);
@@ -109,7 +123,7 @@ function mountAssistantTaskQueue(id, after, onSaved) {
       busy = false;
       accept(data, selected);
       show('已保存助手任务队列。');
-      onSaved(data.addedFight, data.keyMap);
+      onSaved?.(data.addedFight, data.keyMap);
     } catch (error) { show(powerError(error), true); }
     finally { busy = false; read.disabled = false; render(); }
   }
@@ -122,7 +136,40 @@ function mountAssistantTaskQueue(id, after, onSaved) {
       '<button type="button" class="primary" data-apply-task disabled>'+(staged?'应用到队列':'保存设置')+'</button>';
     modal('任务设置 · '+row.label,'<div data-task-fields class="form-grid"></div><p id="form-error" role="alert"></p>',footer,true);
     const host=$('[data-task-fields]'), apply=$('[data-apply-task]');
-    let visible;
+    let visible,rewardTimer,rewardVersion=0;
+    const valueFor=field=>Object.hasOwn(draft,field.id)?draft[field.id]:field.value;
+    function updateStageRewards() {
+      const container=host;
+      const version = ++rewardVersion;
+      clearTimeout(rewardTimer);
+      const fields = visible.flatMap((field, index) => field.maaRewards ? [{index, field}] : []);
+      if (!fields.length) return;
+
+      const requests = fields.map(({field, index}) => {
+        const value = valueFor(field);
+        const codes = field.kind === 'textarea' ? value.split(/\r?\n/).map(code => code.trim()).filter(Boolean).slice(0, 19) : [value];
+        return {index, codes};
+      });
+      const codes = [...new Set(requests.flatMap(request => request.codes))];
+      rewardTimer = setTimeout(async () => {
+        if (!container.isConnected) return;
+        try {
+          const rewards = await call('maa-stage-rewards', codes);
+          if (version !== rewardVersion || !container.isConnected) return;
+          for (const {index, codes} of requests) {
+            const rows = rewards.filter(row => codes.includes(row.code));
+            const host = $(`[data-maa-reward="${index}"]`, container);
+            if (host) host.innerHTML = rows.map(({code, groups, note, cost}) => rewardBox(code || '当前/上次关卡', groups, note, cost)).join('');
+          }
+        } catch {
+          if (version !== rewardVersion) return;
+          for (const {index} of requests) {
+            const host = $(`[data-maa-reward="${index}"]`, container);
+            if (host) host.innerHTML = rewardBox('关卡奖励', [], '暂时无法读取 MAA 本地奖励。');
+          }
+        }
+      }, 110);
+    }
     function changes(){
       return Object.fromEntries(visible.filter(f=>Object.hasOwn(draft,f.id)&&JSON.stringify(draft[f.id])!==JSON.stringify(f.value))
         .map(f=>[f.id,draft[f.id]]));
@@ -130,17 +177,34 @@ function mountAssistantTaskQueue(id, after, onSaved) {
     function refreshButton(){apply.disabled=view.busy||!Object.keys(changes()).length;}
     function paint(){
       visible=assistantPowerFields(row.fields,draft);
-      host.innerHTML=visible.map((f,i)=>{
-        const value=Object.hasOwn(draft,f.id)?draft[f.id]:f.value;
-        if(f.maaRewards&&f.id==='stage'&&!(draft.IsStageManually??row.fields.find(o=>o.id==='IsStageManually')?.value)){
-          return '<label class="field"><span>首选关卡</span><select data-native-field="'+i+'">'+maaStageOptions(f.choices,value)+'</select></label>';
+      host.innerHTML=visible.map((field,index)=>{
+        const value=valueFor(field);
+        let input = assistantPowerInput(field, index, value);
+        if(field.maaRewards){
+          const get=key=>valueFor(visible.find(f=>f.id===key));
+          const manual=get('IsStageManually');
+          const choices=visible.find(f=>f.id==='stage').choices;
+          const hide=get('HideUnavailableStage')&&!get('UseOptionalStage')&&!get('UseWeeklySchedule');
+          if(field.id==='stage'&&!manual)input=`<label class="field"><span>首选关卡</span><select aria-label="首选关卡" data-native-field="${index}" data-stage>${maaStageOptions(choices,value,hide)}</select></label>`;
+          if(field.id==='optional'&&!manual){
+            const codes=value.split('\n').filter(Boolean);
+            input=codes.concat('').map((code,i)=>`<label class="field"><span>备选关卡 ${i+1}</span><select data-optional="${i}" aria-label="备选关卡 ${i+1}">${maaStageOptions(choices,code).replace('当前 / 上次关卡',code?'移除此项':'添加备选关卡')}</select></label>`).join('');
+          }
         }
-        return assistantPowerInput(f,i,value);
+        if (field.maaRewards) return `<div class="field full">${input}<div data-maa-reward="${index}" aria-live="polite"></div></div>`;
+        return input;
       }).join('');
       refreshButton();
+      updateStageRewards();
     }
     function update(e){
       const input=e.target;
+      if(e.type==='change'&&input.matches('[data-optional]')){
+        const codes=valueFor(visible.find(f=>f.id==='optional')).split('\n').filter(Boolean);
+        codes[Number(input.dataset.optional)]=input.value;
+        draft.optional=codes.filter(Boolean).join('\n');
+        paint();return;
+      }
       if(!input.matches('[data-native-field]'))return;
       const i=Number(input.dataset.nativeField), f=visible[i];
       const branch=input.matches('select,[type=checkbox]');
@@ -154,7 +218,7 @@ function mountAssistantTaskQueue(id, after, onSaved) {
         paint();
         [...host.querySelectorAll('[data-native-field="'+i+'"]')].find(el=>el.value===input.value)?.focus({preventScroll:true});
         host.closest('.modal').scrollTop=scroll;
-      }else refreshButton();
+      }else {refreshButton();if(f.maaRewards)updateStageRewards();}
     }
     host.addEventListener('input',update);
     host.addEventListener('change',update);

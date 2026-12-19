@@ -8,11 +8,11 @@ function mountAssistantPower() {
   const form = $('#game-form');
   if (!form) return;
   const id = form.dataset.id;
+  if(id==='arknights')return mountAssistantTaskQueue(id,form);
   const panel = document.createElement('section');
   panel.className = 'march7th-power assistant-power';
-  if (id === 'arknights') panel.dataset.maaRewardPanel = '';
   panel.setAttribute('aria-labelledby', 'assistant-power-title');
-  const subject = {genshin: '清体力 · 树脂刷取', arknights: '清体力 · 理智作战', endfield: '清体力 · 理智刷取'}[id];
+  const subject = {genshin: '清体力 · 树脂刷取', endfield: '清体力 · 理智刷取'}[id];
   panel.innerHTML = `<div class="section-heading"><h3 id="assistant-power-title">${esc(subject)}</h3>
     <div class="power-panel-tools"><button type="button" class="small" data-reward-catalog>副本与掉落</button>
     <button type="button" class="small ghost" data-native-read>${icon('refresh')}重新读取</button></div></div>
@@ -22,7 +22,7 @@ function mountAssistantPower() {
   const read = $('[data-native-read]', panel);
   const status = $('.march7th-power-status', panel);
   const drafts = new Map();
-  let view, target, taskQueue, rewardTimer, rewardVersion = 0, rendered = [];
+  let view, target, taskQueue, rendered = [];
 
   function show(message, error = false) {
     status.textContent = message;
@@ -32,7 +32,7 @@ function mountAssistantPower() {
   function render(data, selected) {
     view = data;
     target = data.targets.find(item => item.id === selected) ?? data.targets[0];
-    body.innerHTML = `${id==='arknights'?'':'<p class="assistant-power-profile">'+esc(data.profile)+'</p>'}
+    body.innerHTML = `${'<p class="assistant-power-profile">'+esc(data.profile)+'</p>'}
       ${target ? `<label class="field"><span>任务</span><select aria-label="要编辑的任务" data-native-target>
         ${data.targets.map(item => `<option value="${esc(item.id)}" ${item === target ? 'selected' : ''}>${esc(item.label)}</option>`).join('')}
       </select></label><div data-native-editor></div>
@@ -45,72 +45,18 @@ function mountAssistantPower() {
   const valueFor = (field, draft) => Object.hasOwn(draft, field.id) ? draft[field.id] : field.value;
 
   function updateEditor() {
-    const advanced=body.querySelector('[data-advanced]')?.open;
     const draft = getDraft();
     rendered = assistantPowerFields(target.fields, draft);
     $('[data-native-editor]', body).innerHTML = `<div class="form-grid assistant-power-fields">${rendered.map((field, index) => {
       const value = valueFor(field, draft);
-      let input = assistantPowerInput(field, index, value);
-      if(field.maaRewards){
-        const get=key=>valueFor(rendered.find(f=>f.id===key),draft);
-        const manual=get('IsStageManually');
-        const choices=rendered.find(f=>f.id==='stage').choices;
-        const hide=get('HideUnavailableStage')&&!get('UseOptionalStage')&&!get('UseWeeklySchedule');
-        if(field.id==='stage'&&!manual)input=`<label class="field"><span>首选关卡</span><select aria-label="首选关卡" data-native-field="${index}" data-stage>${maaStageOptions(choices,value,hide)}</select></label>`;
-        if(field.id==='optional'&&!manual){
-          const codes=value.split('\n').filter(Boolean);
-          input=codes.concat('').map((code,i)=>`<label class="field"><span>备选关卡 ${i+1}</span><select data-optional="${i}" aria-label="备选关卡 ${i+1}">${maaStageOptions(choices,code).replace('当前 / 上次关卡',code?'移除此项':'添加备选关卡')}</select></label>`).join('');
-        }
-      }
-      if (field.maaRewards) return `<div class="field full">${input}<div data-maa-reward="${index}" aria-live="polite"></div></div>`;
+      const input = assistantPowerInput(field, index, value);
       if (!field.rewardLabel) return input;
       const fallback = rendered.find(item => item.id === field.rewardFallback);
       const detail = choiceReward(field, value || (fallback ? valueFor(fallback, draft) : value));
       return `<div class="field ${field.kind === 'multiple' ? 'full' : ''}">${input}${detail}</div>`;
     }).join('')}</div>
       ${target.hint ? `<small class="march7th-power-hint">${esc(target.hint)}</small>` : ''}`;
-    if(id==='arknights'){
-      const grid=$('.assistant-power-fields',body);
-      const details=document.createElement('details');
-      details.className='field full';details.dataset.advanced='';details.open=!!advanced;
-      details.innerHTML='<summary>更多作战设置</summary><div class="form-grid"></div>';
-      [...grid.children].slice(2).forEach(el=>details.lastChild.append(el));
-      grid.append(details);
-    }
     updateSave();
-    updateStageRewards();
-  }
-
-  function updateStageRewards() {
-    const version = ++rewardVersion;
-    clearTimeout(rewardTimer);
-    const fields = rendered.flatMap((field, index) => field.maaRewards ? [{index, field}] : []);
-    if (!fields.length) return;
-    const draft = getDraft();
-    const requests = fields.map(({field, index}) => {
-      const value = valueFor(field, draft);
-      const codes = field.kind === 'textarea' ? value.split(/\r?\n/).map(code => code.trim()).filter(Boolean).slice(0, 19) : [value];
-      return {index, codes};
-    });
-    const codes = [...new Set(requests.flatMap(request => request.codes))];
-    rewardTimer = setTimeout(async () => {
-      if (!panel.isConnected) return;
-      try {
-        const rewards = await call('maa-stage-rewards', codes);
-        if (version !== rewardVersion || !panel.isConnected) return;
-        for (const {index, codes} of requests) {
-          const rows = rewards.filter(row => codes.includes(row.code));
-          const host = $(`[data-maa-reward="${index}"]`, body);
-          if (host) host.innerHTML = rows.map(({code, groups, note, cost}) => rewardBox(code || '当前/上次关卡', groups, note, cost)).join('');
-        }
-      } catch {
-        if (version !== rewardVersion) return;
-        for (const {index} of requests) {
-          const host = $(`[data-maa-reward="${index}"]`, body);
-          if (host) host.innerHTML = rewardBox('关卡奖励', [], '暂时无法读取 MAA 本地奖励。');
-        }
-      }
-    }, 110);
   }
 
   function updateSave() {
@@ -124,7 +70,6 @@ function mountAssistantPower() {
   async function load(selected = target?.id) {
     read.disabled = true;
     body.replaceChildren();
-    rewardVersion++;
     rendered = [];
     drafts.clear();
     show('正在读取助手设置…');
@@ -165,16 +110,9 @@ function mountAssistantPower() {
       show('');
       return;
     }
-    if(event.type==='change' && input.matches('[data-optional]')){
-      const draft=getDraft();
-      const codes=valueFor(rendered.find(f=>f.id==='optional'),draft).split('\n').filter(Boolean);
-      codes[Number(input.dataset.optional)]=input.value;
-      draft.optional=codes.filter(Boolean).join('\n');
-      drafts.set(target.id,draft);updateEditor();return;
-    }
     if (!input.matches('[data-native-field]')) return;
     const field = rendered[Number(input.dataset.nativeField)];
-    const branch = input.matches('[data-stage]') || ['toggle', 'select', 'multiple'].includes(field.kind);
+    const branch = ['toggle', 'select', 'multiple'].includes(field.kind);
     if (branch !== (event.type === 'change')) return;
     const draft = getDraft();
     if (field.kind === 'toggle') draft[field.id] = input.checked;
@@ -187,7 +125,6 @@ function mountAssistantPower() {
       [...body.querySelectorAll(`[data-native-field="${input.dataset.nativeField}"]`)].find(el => el.value === input.value)?.focus();
     } else {
       updateSave();
-      if (field.maaRewards) updateStageRewards();
     }
   }
 
@@ -197,16 +134,11 @@ function mountAssistantPower() {
     if (event.target.matches('[data-native-save]')) void submit();
   });
   read.addEventListener('click', () => void load());
-  panel.addEventListener('maa-rewards-updated', () => {
-    if(!drafts.size&&view&&!read.disabled)void load();
-    else updateStageRewards();
-    taskQueue?.refreshIfClean();
-  });
   $('[data-reward-catalog]', panel).addEventListener('click', () => void openRewardCatalog(id));
-  if (id === 'arknights' || id === 'endfield') {
-    taskQueue = mountAssistantTaskQueue(id, panel, (addedFight, keyMap) => {
+  if (id === 'endfield') {
+    taskQueue = mountAssistantTaskQueue(id, panel, () => {
       if (drafts.size) show('队列已更新，请重新读取后再调整关卡。');
-      else void load(id === 'arknights' ? addedFight ?? keyMap?.[target?.id] : target?.id);
+      else void load(target?.id);
     });
   }
   void load();

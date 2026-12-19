@@ -12,8 +12,18 @@ async function screenshot(name){await window.screenshot({path:path.join(data,nam
   for(const id of ['genshin','arknights','starrail','endfield']){await click('setting-tab',id);assert.equal(await window.locator('#game-form [name=timezone],#game-form [name=reset],#game-form [type=checkbox],.check-result').count(),0);
     await window.evaluate(id=>window.desk.call('inspect',id),id);s=await state();assert.equal(s.games.find(g=>g.id===id).checked.exists,true);}
   await click('setting-tab','arknights');
+  assert.equal(await window.locator('.assistant-power').count(),0);
+  await window.locator('[data-reward-catalog]').waitFor();
   await window.locator('[data-task-list] summary').click();
   await window.locator('[data-queue-row]').filter({hasText:'理智作战'}).first().locator('[data-task-settings]').click();
+  const stage=window.locator('[data-stage]');
+  await stage.waitFor({timeout:10000});
+  assert.ok(await stage.locator('option').count()>10);
+  await stage.selectOption('1-7');
+  await window.getByText('使用备选关卡',{exact:true}).click();
+  await window.locator('[data-optional="0"]').selectOption('CE-6');
+  assert.equal(await window.locator('[data-optional]').count(),2);
+  await window.locator('[data-maa-reward] .task-reward-box').first().waitFor();
   await window.locator('[data-task-fields]').getByText('连续作战',{exact:true}).waitFor();
   await window.locator('[data-task-fields]').getByText('指定材料目标',{exact:true}).click();
   await window.locator('[data-task-fields]').getByText('目标材料',{exact:true}).waitFor();
@@ -26,15 +36,6 @@ async function screenshot(name){await window.screenshot({path:path.join(data,nam
   await screenshot('endfield-options');
   await click('close');
   await click('setting-tab','arknights');
-  const stage=window.locator('[data-stage]');
-  await stage.waitFor({timeout:10000});
-  assert.ok(await stage.locator('option').count()>10);
-  await stage.selectOption('1-7');
-  await window.locator('[data-advanced] summary').click();
-  await window.getByText('使用备选关卡',{exact:true}).click();
-  await window.locator('[data-optional="0"]').selectOption('CE-6');
-  assert.equal(await window.locator('[data-optional]').count(),2);
-  await window.locator('[data-advanced] summary').click();
   assert.equal(await window.locator('[data-queue-row]').first().isVisible(),false);
   await window.locator('.assistant-power-add summary').click();
   await window.locator('[data-queue-type]').selectOption('Fight');
