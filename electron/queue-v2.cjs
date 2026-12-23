@@ -20,7 +20,7 @@ class Queue extends EventEmitter{
     let active=false;
     try{active=await this.api.hasActiveTask(r.config,r.triggerEvidence.instanceId);}catch{/* Fall back to window and log evidence. */}
     if(this.contexts.get(r.id)!==ctx||!this.find(r.id)||['unknown','finishing'].includes(r.status))return;
-    if(active){ctx.lastActivity=ctx.lastActiveTask=time;ctx.frame=null;return;}
+    if(active){ctx.lastActivity=ctx.lastActiveTask=time;ctx.frame=null;if(r.gameSeen)this.api.rememberScreen?.(r);return;}
     if(!r.gameSeen&&time-ctx.lastActiveTask<watch.limit)return;
    }
    if(!r.triggered||(!r.gameSeen&&r.game!=='arknights')){
@@ -30,7 +30,7 @@ class Queue extends EventEmitter{
    if(r.game==='starrail'){
     const record=watch.marchProgress(r);
     if(record?.status==='success'||(record?.status==='running'&&time-record.last<watch.limit)){
-      ctx.lastActivity=record.last;ctx.frame=null;return;
+      ctx.lastActivity=record.last;ctx.frame=null;this.api.rememberScreen?.(r);return;
     }
    }
    const pixels=await this.api.sampleScreen?.(r).catch(()=>null);
@@ -127,6 +127,7 @@ class Queue extends EventEmitter{
     const reason=r.game==='starrail'&&r.triggerEvidence?.runId?'':watch.failure(r.game,text,r.started);
     if(reason==='MaaEnd 报告任务失败'){
       if(!r.pendingSubtaskError)this.log(r,'检测到 MaaEnd 子任务异常，等待本轮最终记录');
+      if(!r.pendingSubtaskError)this.emit('subtask-error',r);
       r.pendingSubtaskError=true;
     }else if(reason){r.reportedFailure=reason;this.alertFailure(r,reason);}
   }
@@ -191,7 +192,7 @@ class Queue extends EventEmitter{
  async adoptExisting(id){const r=this.find(id);if(!r||r.game!=='endfield')throw new Error('没有可重新连接的 MaaEnd 任务');const action=await this.api.adoptExisting(r.config);r.triggerEvidence=action;r.triggered=true;r.error='';r.status='starting';const existing=this.contexts.get(r.id);if(existing)clearInterval(existing.timer);this.contexts.set(r.id,{polling:false,absent:0});this.startWatch(r,this.contexts.get(r.id));this.startTimer(r);if(!this.activeRuns.some(other=>other.id!==r.id&&other.status==='unknown'))this.s.queue.paused=false;this.s.queue.reason='已重新连接 MaaEnd 正在执行的任务';this.log(r,'已重新连接“'+action.instanceName+'”，未重复点击或重跑任务。');this.commit();await this.poll(r.id);return action;}
  async retryCleanup(id){const r=this.find(id);if(!r||r.game!=='endfield'||!r.gameSeen||!r.gameExitAt)throw new Error('尚无本轮游戏退出证据，不能执行关闭收尾');const runtime=await this.api.queryRuntime(r.config);if(!runtime.known||runtime.present)throw new Error('游戏退出状态尚未确认，未关闭助手');if(this.api.hasActiveTask&&await this.api.hasActiveTask(r.config))throw new Error('MaaEnd 尚有任务运行，未关闭助手');r.error='';this.s.queue.reason='正在重试关闭已完成的助手';await this.completeAfterExit(r);if(r.status==='success'&&!this.activeRuns.length&&!this.s.queue.pending.length){this.s.queue.paused=false;this.s.queue.reason='';this.commit();}}
  async stop(id){const r=this.find(id);if(!r)throw new Error('没有当前任务');this.s.queue.paused=true;this.s.queue.pauseCause='manual';if(['checking','updating'].includes(r.status)){this.finish('stopped','启动前取消；已开始的安装会安全收尾','',undefined,r.id);return;}this.unknown('请在对应助手内停止；确认游戏操作已结束后核对结果。',r.id);}
- finish(status,source,error='',dailyStatus,id){const r=this.find(id);if(!r)return;clearInterval(this.contexts.get(r.id)?.timer);clearInterval(this.contexts.get(r.id)?.watch);if(status==='failed')this.alertFailure(r,r.reportedFailure||(/更新|新版/.test(error)?'助手更新失败或仍被占用':source.startsWith('MAA')?'MAA 报告任务失败':source+'失败，请检查 DA 运行记录'));this.contexts.delete(r.id);this.api.release?.(r.config);r.status=status;r.ended=now();r.source=source;r.error=error;this.log(r,`结果：${status}；来源：${source}${error?'；'+error:''}`);const crossed=gameDay(r.config)!==r.day;if(crossed){r.dayWarning='执行跨越游戏日，完成归属需要手动核对';this.log(r,r.dayWarning);}if(dailyStatus&&!crossed)this.confirmDaily(r.game,dailyStatus,source,r.id);const q=this.s.queue;q[r.game==='arknights'?'background':'active']=null;if(q.pauseCause==='review'&&!this.activeRuns.some(a=>a.status==='unknown')){q.paused=false;q.pauseCause='';}if(q.pauseAfter||status==='stopped'||(status==='failed'&&this.s.settings.pauseOnFailure)){q.paused=true;q.pauseCause='manual';q.pauseAfter=false;q.reason='队列已暂停';}else if(!q.paused)q.reason='';if(!q.pending.length&&!this.activeRuns.length){q.batch=null;this.emit('batch-finished',r);}this.commit();if(status==='success'&&dailyStatus==='done')this.emit('daily-completed',r);queueMicrotask(()=>this.pump());}
+ finish(status,source,error='',dailyStatus,id){const r=this.find(id);if(!r)return;clearInterval(this.contexts.get(r.id)?.timer);clearInterval(this.contexts.get(r.id)?.watch);if(status==='failed'){r.error=error;r.source=source;this.alertFailure(r,r.reportedFailure||(/更新|新版/.test(error)?'助手更新失败或仍被占用':source.startsWith('MAA')?'MAA 报告任务失败':source+'失败，请检查 DA 运行记录'));}this.contexts.delete(r.id);this.api.release?.(r.config);r.status=status;r.ended=now();r.source=source;r.error=error;this.log(r,`结果：${status}；来源：${source}${error?'；'+error:''}`);const crossed=gameDay(r.config)!==r.day;if(crossed){r.dayWarning='执行跨越游戏日，完成归属需要手动核对';this.log(r,r.dayWarning);}if(dailyStatus&&!crossed)this.confirmDaily(r.game,dailyStatus,source,r.id);const q=this.s.queue;q[r.game==='arknights'?'background':'active']=null;if(q.pauseCause==='review'&&!this.activeRuns.some(a=>a.status==='unknown')){q.paused=false;q.pauseCause='';}if(q.pauseAfter||status==='stopped'||(status==='failed'&&this.s.settings.pauseOnFailure)){q.paused=true;q.pauseCause='manual';q.pauseAfter=false;q.reason='队列已暂停';}else if(!q.paused)q.reason='';if(!q.pending.length&&!this.activeRuns.length){q.batch=null;this.emit('batch-finished',r);}this.commit();if(status==='success'&&dailyStatus==='done')this.emit('daily-completed',r);queueMicrotask(()=>this.pump());}
  resolve({status,operationsEnded,dailyStatus,runId,continueQueue=false}){const r=this.find(runId);if(!r)throw new Error('当前没有待核对任务');if(!operationsEnded)throw new Error('请确认对应助手和游戏操作已结束');if(!['success','failed','stopped'].includes(status))throw new Error('结果无效');this.s.queue.paused=true;this.s.queue.reason='结果已核对，可以继续队列';this.finish(status,'用户手动核对','',undefined,r.id);if(dailyStatus)this.confirmDaily(r.game,dailyStatus,'用户手动核对',r.id);if(continueQueue)this.continueAvailable();else{this.s.queue.paused=true;this.s.queue.pauseCause='manual';this.commit();}}
  confirmDaily(id,status,source='用户手动确认',runId=null){if(!['unknown','todo','partial','done'].includes(status))throw new Error('状态无效');const c=this.s.games.find(g=>g.id===id);if(!c)throw new Error('游戏无效');const item={game:id,server:c.server,day:gameDay(c),status,source,at:now(),runId};this.s.daily[dailyKey(c)]=item;this.s.confirmations.push(item);this.commit();}
  pauseAfter(){const q=this.s.queue;q.pauseAfter=!q.pauseAfter;q.pauseCause=q.pauseAfter?'manual':'';if(!this.activeRuns.length)q.paused=q.pauseAfter;this.commit();}

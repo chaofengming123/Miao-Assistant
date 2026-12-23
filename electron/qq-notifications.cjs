@@ -69,19 +69,19 @@ async function notifyQqStart(run,executable,fetcher=fetch){
   return sendText(executable,'【喵办】'+name+' · '+assistant+' 开始执行\n开始时间 '+time,fetcher,'开始');
 }
 
-async function notifyQqFailure(run,executable,fetcher=fetch){
+async function notifyQqFailure(run,executable,fetcher=fetch,note=''){
   const name=({...GAME_NAMES,genshin:'原神',starrail:'崩坏：星穹铁道'})[run.game];
-  if(!name)return '';
+  if(!name&&!run.config?.custom)return '';
   const reason=run.failureReason||'请打开 DA 查看运行记录';
-  return sendText(executable,['【喵办】'+name+'执行失败',reason,new Date().toLocaleString('zh-CN',{hour12:false})].join('\n'),fetcher,'失败');
+  return sendText(executable,['【喵办】'+(name||'自定义助手')+'执行失败',reason,require('./failure-report.cjs').explain(run),new Date().toLocaleString('zh-CN',{hour12:false})].join('\n'),fetcher,'失败',note);
 }
 
-async function sendText(executable,content,fetcher,kind){
+async function sendText(executable,content,fetcher,kind,note=''){
   const settings=readQqSettings(executable);
   const token=await authorize(settings,fetcher);
   const errors = await Promise.all(settings.recipients.map(async ({type, id, label}) => {
     try {
-      const message = await postJson(fetcher, `${MESSAGE_API}/${type}/${encodeURIComponent(id)}/messages`, {msg_type: 0, content}, token);
+      const message = await postJson(fetcher, `${MESSAGE_API}/${type}/${encodeURIComponent(id)}/messages`, {msg_type: 0, content:type==='users'&&note?content+'\n'+note:content}, token);
       if (!message?.id) throw new Error('QQ 未返回发送回执');
       return '';
     } catch (error) {
@@ -109,4 +109,4 @@ async function sendRewardImage(executable, jpeg, fetcher = fetch) {
   if (!receipt?.id) throw new Error('QQ 未返回图片发送回执');
 }
 
-module.exports = {notifyQqStart,notifyQqFailure,sendRewardImage, readQqSettings, authorize, notifyQqCompletion};
+module.exports = {postJson,notifyQqStart,notifyQqFailure,sendRewardImage, readQqSettings, authorize, notifyQqCompletion};

@@ -1,4 +1,5 @@
-const {readQqSettings, authorize} = require('./qq-notifications.cjs');
+const {createMenu,replyMenu}=require('./qq-menu.cjs');
+const {readQqSettings, authorize, postJson} = require('./qq-notifications.cjs');
 
 const targets = new Map([
   ['执行所有每日任务', 'all'],
@@ -8,14 +9,18 @@ const targets = new Map([
   ['执行终末地每日任务', 'endfield']
 ]);
 
-function command(event, owner, now = Date.now()) {
+function ownerText(event, owner, now = Date.now()) {
   const message = event?.d;
   if (!owner || event?.op !== 0 || event.t !== 'C2C_MESSAGE_CREATE' ||
       message?.author?.user_openid !== owner || !message.id ||
       typeof message.content !== 'string') return;
   const age = now - Date.parse(message.timestamp);
   if (!Number.isFinite(age) || age < -30000 || age > 120000) return;
-  return targets.get(message.content.trim());
+  return message.content.trim();
+}
+
+function command(event,owner,now){
+  return targets.get(ownerText(event,owner,now));
 }
 
 function listenForCommands({executable, dispatch, status}) {
@@ -34,6 +39,7 @@ function listenForCommands({executable, dispatch, status}) {
       if (!response.ok || url.origin !== 'wss://api.sgroup.qq.com') throw new Error('网关不可用');
       if (stopped) return;
       const ws = socket = new WebSocket(url.href);
+      let menu=createMenu();
       let seq = null, acknowledged = true, heartbeat;
       const deadline = setTimeout(() => ws.close(), 20000);
       ws.onclose = () => {
@@ -63,13 +69,19 @@ function listenForCommands({executable, dispatch, status}) {
             clearTimeout(deadline);
             status('已连接');
           } else {
-            const target = command(event, owner);
-            if (!target || received.has(event.d.id)) return;
+            const text=ownerText(event,owner);
+            if(!text||received.has(event.d.id))return;
+            const target=targets.get(text);
+            const result=target?null:menu(text);
+            if(!target&&!result)return;
             const current = readQqSettings(executable());
             if (current.appId !== settings.appId || !current.recipients.some(r => r.type === 'users' && r.id === owner)) return ws.close();
             for (const [id, time] of received) if (time < Date.now() - 180000) received.delete(id);
             received.set(event.d.id, Date.now());
-            dispatch(target);
+            if(target||result.jobs){menu=createMenu();dispatch(target||result.jobs);}
+            else void replyMenu(result,event.d.id,async body=>postJson(fetch,
+              'https://api.sgroup.qq.com/v2/users/'+encodeURIComponent(owner)+'/messages',body,await authorize(settings)))
+              .catch(()=>status('菜单回复失败'));
           }
         } catch { ws.close(); }
       };

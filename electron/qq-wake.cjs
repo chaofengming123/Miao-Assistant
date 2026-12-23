@@ -1,11 +1,14 @@
 const {configuredOrder}=require('./startup-run.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
-const targets = ['all','genshin','starrail','arknights','endfield'];
+const {games,selected}=require('./qq-menu.cjs');
+const targets = ['all',...games,...Array.from({length:15},(_,i)=>'pick-'+(i+1))];
 
 function takeCommands(dir, order, now = Date.now()) {
   const jobs = new Set();
+  const pending=new Set(fs.readdirSync(dir));
   for (const target of targets) {
+    if(!pending.has('pending-'+target))continue;
     const file = path.join(dir, 'pending-' + target);
     const claimed = file + '.processing';
     try {
@@ -17,7 +20,8 @@ function takeCommands(dir, order, now = Date.now()) {
     try {
       const age = now - Number(fs.readFileSync(claimed,'utf8')) * 1000;
       if (!(age >= -30000 && age < 180000)) continue;
-      for (const id of target === 'all' ? order : [target]) jobs.add(id);
+      const batch=target.startsWith('pick-')?selected(Number(target.slice(5))):null;
+      for (const id of batch?order.filter(g=>batch.includes(g)):target==='all'?order:[target]) jobs.add(id);
     } finally {
       fs.unlinkSync(claimed);
     }

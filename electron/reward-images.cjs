@@ -87,10 +87,13 @@ function monitor(run, trigger) {
   return ()=>clearInterval(timer);
 }
 
-async function capture(run, ms, helper, localConfig, nativeImage, sample=false) {
+async function capture(run, ms, helper, localConfig, nativeImage, sample=false, remember) {
   if (ms === null) throw new Error('领奖日志读取失败');
   await delay(ms);
   if (run.ended || ['unknown','finishing'].includes(run.status)) throw new Error('领奖窗口已关闭');
+  return captureGame(run,helper,localConfig,nativeImage,sample,remember);
+}
+async function captureGame(run,helper,localConfig,nativeImage,sample=false,remember){
   const options = {windowsHide:true,timeout:4000,maxBuffer:20*1024*1024,encoding:'buffer'};
   let bytes;
   try {
@@ -112,10 +115,13 @@ async function capture(run, ms, helper, localConfig, nativeImage, sample=false) 
   const image = nativeImage.createFromBuffer(bytes);
   if (image.isEmpty()) throw new Error('游戏画面为空');
   const pixels = image.resize({width:32,height:18}).toBitmap();
-  if(sample)return pixels;
+  if(sample&&!remember)return pixels;
   const colors = new Set();
   for(let i=0;i<pixels.length;i+=4) colors.add(pixels.readUInt32LE(i));
+  if(colors.size<20&&sample)return pixels;
   if(colors.size<20) throw new Error('游戏画面为空白');
-  return (image.getSize().width>1600 ? image.resize({width:1600}) : image).toJPEG(85);
+  const jpeg=(image.getSize().width>1600 ? image.resize({width:1600}) : image).toJPEG(85);
+  if(sample){remember({jpeg,at:Date.now()});return pixels;}
+  return jpeg;
 }
-module.exports = {monitor,capture,rewardDelay};
+module.exports = {monitor,capture,captureGame,rewardDelay};

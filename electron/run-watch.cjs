@@ -71,6 +71,7 @@ function endfieldResult(run){
       failed.length&&row.tasks.every(t=>['failed','succeeded','skipped'].includes(t.status))){
      return {warning:'日常奖励已领取，未完成的子任务：'+failed.map(t=>t.name).join('、').slice(0,120)};
    }
+   if(daily.some(t=>t.status==='failed'))return {error:'MaaEnd 日常奖励领取失败'};
    return {error:'MaaEnd 本轮任务失败或中断'};
  }catch{return null;}
 }

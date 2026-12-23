@@ -28,7 +28,7 @@ const {StartupRun,configuredOrder}=require('./startup-run.cjs');
 const {MaaEndControl}=require('./maaend-control.cjs');
 const gameWindow=require('./game-window.cjs');
 const {AssistantUpdates}=require('./assistant-updates.cjs');
-const {notifyQqStart,notifyQqCompletion,notifyQqFailure}=require('./qq-notifications.cjs');
+const {notifyQqStart,notifyQqCompletion}=require('./qq-notifications.cjs');
 const {march7thStatus}=require('./march7th-control.cjs');
 const {saveCustom,removeCustom}=require('./custom-assistants.cjs');
 const onDesktop=process.platform==='win32'&&!smoke&&!configurationOnly&&!settingsPreview&&!testMode;
@@ -77,7 +77,7 @@ function updateCommands(){
   commandStatus='连接中';
   stopCommands=require('./qq-commands.cjs').listenForCommands({
     executable:()=>store.state.games.find(game=>game.id==='genshin')?.path,
-    dispatch:target=>queue.enqueue(target==='all'?configuredOrder(store.state):[target],false),
+    dispatch:target=>queue.enqueue(Array.isArray(target)?configuredOrder(store.state).filter(g=>target.includes(g)):target==='all'?configuredOrder(store.state):[target],false),
     status:value=>{commandStatus=value;changed();}
   });
 }
@@ -109,12 +109,18 @@ function syncRewardWatchers(){
   }
 }
 
+function captureFailureGame(run){
+  return require('./reward-images.cjs').captureGame(run,nativeHelper,adapters.localConfig,require('electron').nativeImage);
+}
 function sendDailyQq(run,kind="完成"){
   if(kind==='开始'){if(store.state.settings.qqStart===false)return;}
-  else if(run.config?.custom)return;
+  else if(run.config?.custom&&kind!=='失败')return;
   if(kind==='完成'&&(store.state.settings.qqCompletion===false||!['arknights','endfield'].includes(run.game)))return;
   const betterGi=store.state.games.find(game=>game.id==='genshin')?.path;
-  const sending=({开始:notifyQqStart,失败:notifyQqFailure,完成:notifyQqCompletion}[kind])(run,betterGi)
+  const {reportFailure,failureShot}=require('./failure-report.cjs');
+  const shot=kind==='失败'&&!run.config?.custom&&store.state.settings.qqFailureImages!==false?
+    failureShot(run,queue.contexts.get(run.id),captureFailureGame):null;
+  const sending=(kind==='失败'?reportFailure(run,betterGi,shot):(kind==='开始'?notifyQqStart:notifyQqCompletion)(run,betterGi))
     .catch(error=>'QQ '+kind+'通知未送达：'+error.message)
     .then(message=>{if(message){queue.log(run,message);queue.commit();}})
     .catch(()=>{}).finally(()=>pendingQq.delete(sending));
@@ -258,7 +264,7 @@ async function deskAction(action,p){
     case 'cleanup-endfield':return queue.retryCleanup(p);
     case 'reorder-queue':queue.reorder(p.id,p.delta);return true;
     case 'order':if(!Array.isArray(p)||p.length!==store.state.games.length||new Set(p).size!==p.length||!p.every(id=>store.state.games.some(g=>g.id===id)))throw new Error('顺序无效');store.state.order=p;store.save();changed();return true;
-    case 'settings':{const v=store.state.settings;for(const k of ['quickRunAll','skipCompleted','pauseOnFailure','notifications','qqStart','qqCompletion','qqRewardImages','qqCommands','openAtLogin','autoRunOnOpen','officialSync'])if(typeof p[k]==='boolean')v[k]=p[k];if(p.reminderHours)v.reminderHours=p.reminderHours.filter(h=>[72,24,6].includes(h));if(p.openAtLogin!==undefined)applyStartup();if(p.qqCommands!==undefined)updateCommands();store.save();changed();if(p.officialSync)void officialSync.sync();return true;}
+    case 'settings':{const v=store.state.settings;for(const k of ['quickRunAll','skipCompleted','pauseOnFailure','notifications','qqStart','qqCompletion','qqRewardImages','qqFailureImages','qqCommands','openAtLogin','autoRunOnOpen','officialSync'])if(typeof p[k]==='boolean')v[k]=p[k];if(p.reminderHours)v.reminderHours=p.reminderHours.filter(h=>[72,24,6].includes(h));if(p.openAtLogin!==undefined)applyStartup();if(p.qqCommands!==undefined)updateCommands();store.save();changed();if(p.officialSync)void officialSync.sync();return true;}
     case 'sync-official':return officialSync.sync(true);
     case 'save-event':{const e=validateEvent(p,store.state.games);const index=store.state.events.findIndex(x=>x.id===e.id);if(index>=0){const old=store.state.events[index];store.state.events[index]={...old,...e,image:p.image===undefined?old.image:e.image,imageManual:p.image!==undefined||old.imageManual,rewardsManual:old.rewardsManual||e.rewards!==(old.rewards||'')};}else store.state.events.push(e);store.save();changed();reminders();return true;}
     case 'delete-event':store.state.events=store.state.events.filter(e=>e.id!==p);store.save();changed();return true;
@@ -299,7 +305,18 @@ app.whenReady().then(async()=>{
   }
   wakeStatus('queue ready');
   if(nativeHelper&&!testMode&&!configurationOnly&&!smoke&&!settingsPreview){
-    queueApi.sampleScreen=run=>require("./reward-images.cjs").capture(run,0,nativeHelper,adapters.localConfig,require('electron').nativeImage,true);
+    queueApi.sampleScreen=run=>{
+      const ctx=queue.contexts.get(run.id);
+      const remember=ctx&&store.state.settings.qqFailureImages!==false?frame=>{ctx.lastFrame=frame;}:null;
+      return require('./reward-images.cjs').capture(run,0,nativeHelper,adapters.localConfig,require('electron').nativeImage,true,remember);
+    };
+    queueApi.rememberScreen=run=>{
+      if(store.state.settings.qqFailureImages!==false)void queueApi.sampleScreen(run).catch(()=>{});
+    };
+    queue.on('subtask-error',run=>{
+      const ctx=queue.contexts.get(run.id);
+      if(ctx&&store.state.settings.qqFailureImages!==false)void captureFailureGame(run).then(jpeg=>{ctx.errorFrame={jpeg,at:Date.now()};}).catch(()=>{});
+    });
     queue.on('assistant-starting',run=>{
       try { trackRewards(run); }
       catch { queue.log(run,'无法监听领奖日志'); }

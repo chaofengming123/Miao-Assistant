@@ -9,6 +9,7 @@
 #include <cstdio>
 using std::string;
 using std::wstring;
+#include "qq-menu.h"
 extern "C" {
 int sqlite3_open(const char*,void**);
 int sqlite3_prepare_v2(void*,const char*,int,void**,const char**);
@@ -52,10 +53,11 @@ void writeFile(const wstring& name,const string& data){
 }
 using Handle=std::unique_ptr<void,decltype(&WinHttpCloseHandle)>;
 Handle handle(HINTERNET h){check(h!=nullptr);return Handle(h,WinHttpCloseHandle);}
-Handle request(HINTERNET server,const wchar_t* path,string body={}){
+Handle request(HINTERNET server,const wchar_t* path,string body={},const wstring& header={}){
     auto req=handle(WinHttpOpenRequest(server,body.empty()?L"GET":L"POST",path,nullptr,nullptr,nullptr,WINHTTP_FLAG_SECURE));
     DWORD policy=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     check(WinHttpSetOption(req.get(),WINHTTP_OPTION_REDIRECT_POLICY,&policy,sizeof(policy)));
+    if(!header.empty())check(WinHttpAddRequestHeaders(req.get(),header.c_str(),-1,WINHTTP_ADDREQ_FLAG_ADD));
     if(body.empty())check(WinHttpSetOption(req.get(),WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0));
     check(WinHttpSendRequest(req.get(),L"Content-Type: application/json",-1,body.data(),body.size(),body.size(),0));
     check(WinHttpReceiveResponse(req.get(),nullptr));
@@ -118,7 +120,64 @@ string receive(HINTERNET ws){
     } while(type==WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE);
     return msg;
 }
-string parseCommand(const string& msg,const string& owner){
+struct Menu {
+    int mask=0;
+    time_t until=0;
+    string nonce;
+    string select(string text,time_t now){
+        if(std::find(std::begin(menuNames),std::end(menuNames),text)!=std::end(menuNames)){
+            until=now+menuSeconds;
+            mask=0;
+        }else{
+            if(now>=until)return {};
+            if(text.rfind("喵办",0)==0){
+                string prefix="喵办"+nonce+" ";
+                if(text.rfind(prefix,0)!=0)return {};
+                text.erase(0,prefix.size());
+            }
+            if(text=="取消"){until=0;return "cancel";}
+            if(text=="确认"&&mask){until=0;return "pick-"+std::to_string(mask);}
+            if(text=="全选")mask=15;
+            else if(text=="清空")mask=0;
+            else if(!text.empty()&&text.size()<=4&&text.find_first_not_of("1234")==string::npos){
+                int bits=0;
+                for(char c:text)bits|=1<<(c-'1');
+                mask^=bits;
+            }else if(text!="确认")return {};
+        }
+        static unsigned long long counter=GetTickCount64();
+        nonce=std::to_string(++counter);
+        return "menu";
+    }
+};
+string menuPayload(const Menu& menu,const string& id,bool rich,bool cancel){
+    string body=cancel?R"({"msg_type":0,"msg_seq":1,"msg_id":"@MSG@","content":"已取消本次选择"})":menuBodies[menu.mask][rich];
+    for(size_t pos;(pos=body.find("@NONCE@"))!=string::npos;)body.replace(pos,7,menu.nonce);
+    body.replace(body.find("@MSG@"),5,id);
+    return body;
+}
+void reply(HINTERNET session,HINTERNET host,const string& owner,const string& id,const string& config,const Menu& menu,bool cancel){
+    check(!owner.empty()&&owner.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==string::npos);
+    check(!id.empty()&&id.size()<1024&&id.find_first_of("\"\\\r\n\t")==string::npos);
+    auto auth=token(session,config);
+    wstring header=L"Authorization: QQBot "+wstring(auth.begin(),auth.end());
+    wstring path=L"/v2/users/"+wstring(owner.begin(),owner.end())+L"/messages";
+    for(int rich=cancel?0:1;rich>=0;--rich){
+        try{
+            auto req=request(host,path.c_str(),menuPayload(menu,id,rich,cancel),header);
+            string data;
+            char buf[4096];DWORD n;
+            do{
+                check(WinHttpReadData(req.get(),buf,sizeof(buf),&n));
+                data.append(buf,n);
+                check(data.size()<65536);
+            }while(n);
+            if(!field(data,"$.id").empty())return;
+        }catch(...){if(!rich)throw;}
+    }
+    throw 1;
+}
+string parseCommand(const string& msg,const string& owner,Menu* menu=nullptr){
     if(owner.empty()||field(msg,"$.op")!="0"||field(msg,"$.t")!="C2C_MESSAGE_CREATE"||
        field(msg,"$.d.author.user_openid")!=owner)return {};
     auto stamp=field(msg,"$.d.timestamp");
@@ -137,7 +196,7 @@ string parseCommand(const string& msg,const string& owner){
     if(content=="执行星铁每日任务")return "starrail";
     if(content=="执行明日方舟每日任务")return "arknights";
     if(content=="执行终末地每日任务")return "endfield";
-    return {};
+    return menu?menu->select(content,time(nullptr)):string{};
 }
 void wake(const string& target){
     writeFile(L"pending-"+wstring(target.begin(),target.end()),std::to_string(time(nullptr)));
@@ -177,6 +236,7 @@ void connectBot(bool probe){
     DWORD interval=atoi(field(hello,"$.d.heartbeat_interval").c_str());
     check(interval>=1000 && interval<=120000);
     sendText(ws.get(),"{\"op\":2,\"d\":{\"token\":\"QQBot "+auth+"\",\"intents\":33554432,\"shard\":[0,1],\"properties\":{}}}");
+    Menu menu;
     Ping ping{ws.get(),CreateEventW(nullptr,TRUE,FALSE,nullptr),interval};
     check(ping.stop!=nullptr);
     auto thread=CreateThread(nullptr,0,heartbeat,&ping,0,nullptr);
@@ -193,13 +253,17 @@ void connectBot(bool probe){
                 if(op=="11" && (probe||settings()!=config))break;
             }
             if(probe||op!="0")continue;
-            auto target=parseCommand(msg,owner);
             auto id=field(msg,"$.d.id");
-            if(target.empty()||id.empty()||std::find(seen.begin(),seen.end(),id)!=seen.end())continue;
+            if(id.empty()||std::find(seen.begin(),seen.end(),id)!=seen.end())continue;
+            auto target=parseCommand(msg,owner,&menu);
+            if(target.empty())continue;
             if(settings()!=config)break;
             seen.push_back(id);
             if(seen.size()>512)seen.erase(seen.begin());
-            wake(target);
+            if(target=="menu"||target=="cancel"){
+                try{reply(session.get(),host.get(),owner,id,config,menu,target=="cancel");}
+                catch(...){menu.until=0;writeFile(L"status","reply-error");}
+            }else{menu.until=0;wake(target);}
         }
     }catch(...){}
     SetEvent(ping.stop);
@@ -211,7 +275,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
     DWORD current=0;
     if(!ProcessIdToSessionId(GetCurrentProcessId(),&current)||current!=WTSGetActiveConsoleSessionId())return 1;
     HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\DailyAssistantQQListener");
-    if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS)return 2;
+    if(!mutex||(GetLastError()==ERROR_ALREADY_EXISTS&&wcscmp(args,L"--self-test")!=0))return 2;
     wchar_t filename[32768];
     DWORD count=GetModuleFileNameW(nullptr,filename,32768);
     if(!count || count>=32768)return 3;
@@ -228,6 +292,19 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR args,int){
             string msg=R"({"op":0,"t":"C2C_MESSAGE_CREATE","d":{"author":{"user_openid":"owner"},"content":"执行)"+names[i]+R"(每日任务","timestamp":")"+stamp+R"("}})";
             if(parseCommand(msg,"owner")!=targets[i] || !parseCommand(msg,"other").empty())return 5;
         }
+        Menu menu;
+        if(!menu.select("确认",now).empty()||menu.select("菜单",now)!="menu")return 6;
+        string previous=menu.nonce;
+        if(menu.select("喵办"+previous+" 13",now)!="menu"||menu.mask!=5)return 7;
+        if(!menu.select("喵办"+previous+" 确认",now).empty())return 8;
+        auto payload=menuPayload(menu,"message",true,false);
+        if(field(payload,"$.msg_id")!="message"||field(payload,"$.keyboard.content.rows[2].buttons[3].action.data")!="喵办"+menu.nonce+" 确认")return 9;
+        if(menu.select("确认",now)!="pick-5"||!menu.select("确认",now).empty())return 10;
+        menu.select("菜单",now);
+        menu.select("全选",now);
+        if(menu.mask!=15||!menu.select("确认",now+menuSeconds).empty())return 11;
+        menu.select("日常",now);
+        if(menu.select("取消",now)!="cancel"||!menu.select("1",now).empty())return 12;
         return 0;
     }
     bool probe=wcscmp(args,L"--probe")==0;
