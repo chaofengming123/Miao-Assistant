@@ -174,3 +174,48 @@ test('cmdkey 查询标题不能当作已保存的 BGI CDK',async t=>{
  f.u.run=async()=>({stdout:'Currently stored credentials for KachinaInstaller_MirrorChyanCDK_BetterGI:\nNone'});
  assert.equal(await f.u.nativeMirror(f.c),false);
 });
+
+test('BGI 更新只监视本轮安装器，等它退出且新版稳定后再放行',async t=>{
+ const f=fixture(t,'genshin',{waitMs:2000});
+ const exe=path.join(f.install,'BetterGI.update.exe');
+ fs.writeFileSync(exe,'test');
+ mirrorFetch(f,Buffer.from('unused'));
+ let finish,monitor;
+ const installing=new Promise(resolve=>{finish=resolve;});
+ installing.child={pid:4521};
+ f.u.run=(file,args,options)=>{
+  if(file.endsWith('cmdkey.exe'))return Promise.resolve({stdout:'LegacyGeneric:target=KachinaInstaller_MirrorChyanCDK_BetterGI'});
+  if(file===exe)return installing;
+  monitor={file,args,options};
+  return Promise.resolve({});
+ };
+ const updating=f.u.ensure(f.c);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(monitor.file,'powershell.exe');
+ const args=monitor.args;
+ assert.equal(path.basename(args[args.indexOf('-File')+1]),'bgi-finish.ps1');
+ assert.deepEqual(args.slice(-8),['-InstallerPid','4521','-InstallerPath',exe,'-AppPath',f.c.path,'-ExpectedVersion','v2.0.0']);
+ assert.equal(monitor.options.signal.aborted,false);
+ assert.equal(f.store.state.assistantUpdates.genshin.status,'installing');
+ fs.writeFileSync(f.c.path,'new');
+ finish({});
+ await updating;
+ assert.equal(monitor.options.signal.aborted,true);
+ assert.equal(f.store.state.assistantUpdates.genshin.status,'updated');
+});
+
+test('BGI 窗口探测失败时仍等待安装器，安装器失败不能标记更新成功',async t=>{
+ const f=fixture(t,'genshin'),exe=path.join(f.install,'BetterGI.update.exe');
+ fs.writeFileSync(exe,'test');
+ mirrorFetch(f,Buffer.from('unused'));
+ let signal;
+ f.u.run=(file,args,options)=>{
+  if(file.endsWith('cmdkey.exe'))return Promise.resolve({stdout:'LegacyGeneric:target=KachinaInstaller_MirrorChyanCDK_BetterGI'});
+  if(file===exe)return Object.assign(Promise.reject(new Error('installer failed')),{child:{pid:4522}});
+  signal=options.signal;
+  return Promise.reject(new Error('automation unavailable'));
+ };
+ await assert.rejects(f.u.ensure(f.c),/安装失败/);
+ assert.ok(signal.aborted);
+ assert.equal(f.store.state.assistantUpdates.genshin.status,'failed');
+});

@@ -88,7 +88,26 @@ class AssistantUpdates{
  async runInstaller(c,file,record,args,allowed){
   await this.assertIdle(c);this.guard(allowed);this.installations.add(c.id);
   this.set(c.id,{...record,status:'installing',message:'正在通过'+record.source+'安装 BetterGI '+record.latest});
-  await this.run(file,args,{cwd:path.dirname(c.path),windowsHide:true,timeout:this.waitMs,maxBuffer:1024*1024});
+  const options={cwd:path.dirname(c.path),windowsHide:true,timeout:this.waitMs,maxBuffer:1024*1024};
+  const interactive=args.includes('-I');
+  if(interactive){
+   const key='WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS';
+   options.env={...process.env,[key]:[process.env[key],'--force-renderer-accessibility'].filter(Boolean).join(' ')};
+  }
+  const installing=this.run(file,args,options);
+  // Kachina -I reads the saved MirrorChyan credential but waits on a finish
+  // screen. -S does not read that credential. Never pass it on the command line.
+  const pid=installing.child?.pid;
+  const controller=new AbortController();
+  if(interactive&&Number.isSafeInteger(pid)&&pid>0){
+   const script=path.join(__dirname,'bgi-finish.ps1').replace('app.asar'+path.sep,'app.asar.unpacked'+path.sep);
+   void this.run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,
+    '-InstallerPid',String(pid),'-InstallerPath',file,'-AppPath',c.path,'-ExpectedVersion',record.latest],
+    {windowsHide:true,signal:controller.signal,timeout:this.waitMs,maxBuffer:8192}).catch(()=>{
+     // If UI Automation is unavailable the installer still supports manual completion.
+    });
+  }
+  try{await installing;}finally{controller.abort();}
   const result=await this.waitInstalled(c,record.latest);this.commit(c,result,record);
  }
  async credential(c){
