@@ -1,3 +1,4 @@
+const {maaLaunchEnv}=require('./maa-mumu.cjs');
 const {validateLaunch,launchCustom}=require('./custom-assistants.cjs');
 const base=require('./adapters.cjs'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFile}=require('node:child_process'),{promisify}=require('node:util');const exec=promisify(execFile);
@@ -5,7 +6,7 @@ const {March7thControl,march7thConfigPath,march7thStatus}=require('./march7th-co
 let maaEndControl=null,executionSession=null;
 const setExecutionSession=id=>{executionSession=id;cache.at=0;};
 const setMaaEndControl=controller=>{maaEndControl=controller;};
-const ps=async(s,timeout=20000)=>(await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',s],{windowsHide:true,maxBuffer:3*1024*1024,timeout,encoding:'utf8'})).stdout.replace(/^\uFEFF/,'').trim();
+const ps=async(s,timeout=20000,env=process.env)=>(await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command',s],{windowsHide:true,maxBuffer:3*1024*1024,timeout,env,encoding:'utf8'})).stdout.replace(/^\uFEFF/,'').trim();
 const quote=s=>"'"+String(s).replace(/'/g,"''")+"'";
 const jsonFile=f=>{try{return JSON.parse(fs.readFileSync(f,'utf8').replace(/^\uFEFF/,''));}catch{return null;}};
 const fingerprint=file=>{const s=fs.statSync(file);return crypto.createHash('sha256').update(`${file}|${s.size}|${s.mtimeMs}`).digest('hex');};
@@ -48,7 +49,9 @@ async function launch(c){await checkSessionConflicts(c);
   cache.at=0;
   return launchCustom(c);
  }
- if(c.id==='starrail'){const reused=await march7th.prepare(c);if(reused)return reused;}if(c.id==='endfield'&&maaEndControl&&await maaEndControl.available(c))return {reused:true};const args=c.id==='starrail'?['main']:c.id==='genshin'?['startOneDragon',...(c.profile?[c.profile]:[])]:c.id==='arknights'&&c.profile?['--config',c.profile]:[];const part=args.length?' -ArgumentList @('+args.map(a=>quote('"'+a.replace(/"/g,'')+'"')).join(',')+')':'';const out=await ps(`$ErrorActionPreference='Stop';$p=Start-Process -FilePath ${quote(c.path)} -WorkingDirectory ${quote(path.dirname(c.path))}${part} -PassThru;@{pid=$p.Id}|ConvertTo-Json -Compress`,60000);cache.at=0;return JSON.parse(out||'{}');}
+ if(c.id==='starrail'){const reused=await march7th.prepare(c);if(reused)return reused;}if(c.id==='endfield'&&maaEndControl&&await maaEndControl.available(c))return {reused:true};const args=c.id==='starrail'?['main']:c.id==='genshin'?['startOneDragon',...(c.profile?[c.profile]:[])]:c.id==='arknights'&&c.profile?['--config',c.profile]:[];const part=args.length?' -ArgumentList @('+args.map(a=>quote('"'+a.replace(/"/g,'')+'"')).join(',')+')':'';
+ const env=c.id==='arknights'?maaLaunchEnv(localConfig(c).gui):process.env;
+ const out=await ps(`$ErrorActionPreference='Stop';$p=Start-Process -FilePath ${quote(c.path)} -WorkingDirectory ${quote(path.dirname(c.path))}${part} -PassThru;@{pid=$p.Id}|ConvertTo-Json -Compress`,60000,env);cache.at=0;return JSON.parse(out||'{}');}
 async function trigger(c){if(c.id==='starrail')return march7th.confirm(c);if(c.id==='endfield'){if(!maaEndControl)throw new Error('MaaEnd 本机控制器未初始化');return maaEndControl.start(c);}return {clicked:true,automatic:true};}
 async function queryRuntime(c){if(c.id==='endfield'&&maaEndControl){try{return await maaEndControl.runtime(c);}catch{}}const local=localConfig(c);if(c.id==='arknights'){const adb=local.adbPath,address=local.adbAddress,pkg=c.packageName||local.packageName;if(!adb||!address||!fs.existsSync(adb))return {known:false,reason:'ADB 连接设置无效'};try{const st=await exec(adb,['-s',address,'get-state'],{windowsHide:true,timeout:5000});if(st.stdout.trim()!=='device')return {known:false,reason:'模拟器未连接'};try{const r=await exec(adb,['-s',address,'shell','pidof',pkg],{windowsHide:true,timeout:5000});return {known:true,present:!!r.stdout.trim(),pids:r.stdout.trim().split(/\s+/).filter(Boolean)};}catch(e){if(e.code===1&&!e.stderr?.trim())return {known:true,present:false,pids:[]};return {known:false,reason:'无法读取游戏进程'};}}catch{return {known:false,reason:'MuMu 未连接，等待 MAA 启动并连接模拟器'};}}
  const target=c.gamePath||local.gamePath;if(!target)return {known:false,reason:'游戏程序路径为空'};const rows=await processes(),matches=rows.filter(p=>String(p.ExecutablePath||'').toLowerCase()===target.toLowerCase());if(rows.some(p=>p.Name?.toLowerCase()===path.basename(target).toLowerCase()&&!p.ExecutablePath))return {known:false,reason:'游戏进程权限不足，请使用与助手一致的权限运行管理台'};return {known:true,present:matches.length>0,pids:matches.map(p=>p.ProcessId)};}
