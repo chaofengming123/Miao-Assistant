@@ -3,6 +3,7 @@ function explain(run){
   const reason=run.failureReason||'任务未完成';
   const detail=[run.error,run.source,reason].join('\n');
   const rules=[
+    [/MaaEnd 提前退出/,'MaaEnd 提前退出，未确认日常完成。请先检查游戏状态，再重试。'],
     [/分辨率|窗口为|长宽比/, '游戏画面尺寸不符合助手要求。请调整分辨率和显示模式后重试。'],
     [/冲突|其他前台助手/, '另一个助手正在操作游戏，请先结束冲突任务。'],
     [/登录|交互窗口|人工介入/, '游戏正在等待登录、更新或手动确认，请检查游戏提示。'],

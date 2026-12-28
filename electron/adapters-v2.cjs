@@ -1,4 +1,4 @@
-const {maaLaunchEnv}=require('./maa-mumu.cjs');
+const {maaLaunchEnv,maaEndLaunchEnv}=require('./maa-launch.cjs');
 const {validateLaunch,launchCustom}=require('./custom-assistants.cjs');
 const base=require('./adapters.cjs'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFile}=require('node:child_process'),{promisify}=require('node:util');const exec=promisify(execFile);
@@ -50,14 +50,30 @@ async function launch(c){await checkSessionConflicts(c);
   return launchCustom(c);
  }
  if(c.id==='starrail'){const reused=await march7th.prepare(c);if(reused)return reused;}if(c.id==='endfield'&&maaEndControl&&await maaEndControl.available(c))return {reused:true};const args=c.id==='starrail'?['main']:c.id==='genshin'?['startOneDragon',...(c.profile?[c.profile]:[])]:c.id==='arknights'&&c.profile?['--config',c.profile]:[];const part=args.length?' -ArgumentList @('+args.map(a=>quote('"'+a.replace(/"/g,'')+'"')).join(',')+')':'';
- const env=c.id==='arknights'?maaLaunchEnv(localConfig(c).gui):process.env;
+ const env=c.id==='endfield'?maaEndLaunchEnv(c.path):c.id==='arknights'?maaLaunchEnv(localConfig(c).gui):process.env;
  const out=await ps(`$ErrorActionPreference='Stop';$p=Start-Process -FilePath ${quote(c.path)} -WorkingDirectory ${quote(path.dirname(c.path))}${part} -PassThru;@{pid=$p.Id}|ConvertTo-Json -Compress`,60000,env);cache.at=0;return JSON.parse(out||'{}');}
 async function trigger(c){if(c.id==='starrail')return march7th.confirm(c);if(c.id==='endfield'){if(!maaEndControl)throw new Error('MaaEnd 本机控制器未初始化');return maaEndControl.start(c);}return {clicked:true,automatic:true};}
 async function queryRuntime(c){if(c.id==='endfield'&&maaEndControl){try{return await maaEndControl.runtime(c);}catch{}}const local=localConfig(c);if(c.id==='arknights'){const adb=local.adbPath,address=local.adbAddress,pkg=c.packageName||local.packageName;if(!adb||!address||!fs.existsSync(adb))return {known:false,reason:'ADB 连接设置无效'};try{const st=await exec(adb,['-s',address,'get-state'],{windowsHide:true,timeout:5000});if(st.stdout.trim()!=='device')return {known:false,reason:'模拟器未连接'};try{const r=await exec(adb,['-s',address,'shell','pidof',pkg],{windowsHide:true,timeout:5000});return {known:true,present:!!r.stdout.trim(),pids:r.stdout.trim().split(/\s+/).filter(Boolean)};}catch(e){if(e.code===1&&!e.stderr?.trim())return {known:true,present:false,pids:[]};return {known:false,reason:'无法读取游戏进程'};}}catch{return {known:false,reason:'MuMu 未连接，等待 MAA 启动并连接模拟器'};}}
- const target=c.gamePath||local.gamePath;if(!target)return {known:false,reason:'游戏程序路径为空'};const rows=await processes(),matches=rows.filter(p=>String(p.ExecutablePath||'').toLowerCase()===target.toLowerCase());if(rows.some(p=>p.Name?.toLowerCase()===path.basename(target).toLowerCase()&&!p.ExecutablePath))return {known:false,reason:'游戏进程权限不足，请使用与助手一致的权限运行管理台'};return {known:true,present:matches.length>0,pids:matches.map(p=>p.ProcessId)};}
+ const target=c.gamePath||local.gamePath;if(!target)return {known:false,reason:'游戏程序路径为空'};
+ return processRuntime(c,target,await processes());
+}
+function processRuntime(c,target,rows){
+ const matches=rows.filter(p=>String(p.ExecutablePath||'').toLowerCase()===target.toLowerCase());
+ const unreadable=rows.some(p=>p.Name?.toLowerCase()===path.basename(target).toLowerCase()&&!p.ExecutablePath);
+ const result=unreadable&&!matches.length
+   ? {known:false,reason:'无法读取游戏进程路径，等待确认游戏状态'}
+   : {known:true,present:matches.length>0,pids:matches.map(p=>p.ProcessId)};
+ // A protected game can outlive the MaaEnd web service. Missing path data
+ // alone confirms neither a permissions failure nor that the game exited.
+ if(c.id==='endfield'&&!assistantPresent(c,rows)){
+  result.assistantExited=true;
+  result.reason='未检测到 MaaEnd 进程，正在核对本轮结果';
+ }
+ return result;
+}
 async function closeAssistant(c){const rows=await processes();const names=[path.basename(c.path).toLowerCase(),...(c.id==='starrail'?['march7th assistant.exe']:[])];if(rows.some(p=>names.includes(p.Name?.toLowerCase())&&!p.ExecutablePath))throw new Error('权限不足，无法确认或关闭助手；请使用与助手一致的权限运行管理台');const dir=path.dirname(c.path),paths=[c.path,...(c.id==='starrail'?[path.join(dir,'March7th Assistant.exe')]:[])];const isTarget=executionSession===null?'$targets -contains $_.Path':'$_.SessionId -eq '+executionSession+' -and $targets -contains $_.Path';const out=await ps(`$ErrorActionPreference='Stop';$targets=@(${paths.map(quote).join(',')});$ps=@(Get-Process | Where-Object {try{${isTarget}}catch{$false}});foreach($p in $ps){$null=$p.CloseMainWindow()};Start-Sleep -Milliseconds 1200;$left=@(Get-Process | Where-Object {try{${isTarget}}catch{$false}});foreach($p in $left){Stop-Process -Id $p.Id -ErrorAction Stop};@{closed=$true;count=$ps.Count}|ConvertTo-Json -Compress`);cache.at=0;if(c.id==='endfield')maaEndControl?.release(c);return JSON.parse(out);}
 async function stop(){throw new Error('请在原助手中停止；管理台不会将停止请求当作完成。');}
 function assistantPresent(c,rows){return rows.some(p=>String(p.ExecutablePath||'').toLowerCase()===c.path.toLowerCase()||(!p.ExecutablePath&&p.Name?.toLowerCase()===path.basename(c.path).toLowerCase()));}
 async function assistantRunning(c,fresh=false){if(c.custom)return assistantPresent(c,await processes(fresh));const dir=path.dirname(c.path).toLowerCase()+path.sep,names=[path.basename(c.path).toLowerCase(),...(c.id==='starrail'?['march7th assistant.exe','march7th updater.exe','m7a.exe']:[])];return (await processes(fresh)).some(p=>p.ExecutablePath?String(p.ExecutablePath).toLowerCase().startsWith(dir):names.includes(p.Name?.toLowerCase()));}
 async function hasActiveTask(c,instanceId){if(c.id==="endfield"&&instanceId)return maaEndControl.hasActiveTask(c,instanceId);if(c.id!=='endfield')return false;if(!assistantPresent(c,await processes()))return false;return maaEndControl.hasActiveTask(c);}
-module.exports={...base,inspect,localConfig,conflictingProcesses,processes,launch,trigger,queryRuntime,closeAssistant,stop,fingerprint,setMaaEndControl,setExecutionSession,assistantPresent,assistantRunning,adoptExisting:c=>maaEndControl.adopt(c),hasActiveTask,release:c=>{if(c.id==='starrail')march7th.release(c);if(c.id==='endfield')maaEndControl?.release(c);}};
+module.exports={...base,inspect,localConfig,conflictingProcesses,processes,launch,trigger,queryRuntime,processRuntime,closeAssistant,stop,fingerprint,setMaaEndControl,setExecutionSession,assistantPresent,assistantRunning,adoptExisting:c=>maaEndControl.adopt(c),hasActiveTask,release:c=>{if(c.id==='starrail')march7th.release(c);if(c.id==='endfield')maaEndControl?.release(c);}};

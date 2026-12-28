@@ -241,3 +241,63 @@ test('锁屏只放行 MAA，解锁后恢复前台且不重复',async t=>{
  f.q.screenLocked=false;f.q.pump();f.q.pump();await settle();
  assert.deepEqual(f.launched,['arknights','genshin']);
 });
+
+test('MaaEnd 服务中断且进程消失时区分游戏未知与助手退出，不假定权限不足',async t=>{
+ const {processRuntime}=require('../electron/adapters-v2.cjs');
+ const {explain}=require('../electron/failure-report.cjs');
+ const f=fixture(t),alerts=[];
+ f.q.on('daily-failed',r=>alerts.push(explain(r)));
+ f.api.trigger=async()=>({clicked:true,instanceId:'current'});
+ f.q.enqueue(['endfield']);await settle();
+ const r=f.q.run;
+ Object.assign(r.config,{path:'MaaEnd.exe',gamePath:'Endfield.exe'});
+ const protectedGame={Name:'Endfield.exe',ExecutablePath:null};
+ const runtime=rows=>processRuntime(r.config,r.config.gamePath,rows);
+ const live=runtime([protectedGame,{Name:'MaaEnd.exe',ExecutablePath:null}]);
+ assert.ok(!live.assistantExited);assert.equal(live.known,false);
+ assert.doesNotMatch(live.reason,/权限不足/);
+ f.runtime.endfield=runtime([protectedGame]);
+ await f.q.poll(r.id);assert.equal(alerts.length,0);
+ f.runtime.endfield=live;await f.q.poll(r.id);
+ f.runtime.endfield=runtime([protectedGame]);await f.q.poll(r.id);assert.equal(alerts.length,0);
+ await f.q.poll(r.id);
+ assert.equal(r.status,'unknown');assert.match(r.error,/MaaEnd 提前退出.*无法确认/);
+ assert.equal(alerts.length,1);assert.match(alerts[0],/MaaEnd 提前退出/);
+ assert.equal(f.closed.length,0);assert.equal(f.state.confirmations.length,0);
+});
+
+test('MaaEnd 回执后闪退且游戏也退出，不能确认日常完成',async t=>{
+ const f=fixture(t);
+ f.api.trigger=async()=>({clicked:true,instanceId:'current'});
+ f.q.enqueue(['endfield']);await settle();
+ const r=f.q.run;
+ f.runtime.endfield={known:true,present:true};await f.q.poll(r.id);
+ f.runtime.endfield={known:true,present:false,assistantExited:true};
+ await f.q.poll(r.id);await f.q.poll(r.id);
+ assert.equal(r.status,'failed');assert.match(r.error,/提前退出/);
+ assert.equal(f.state.confirmations.length,0);assert.deepEqual(f.closed,[]);
+});
+
+test('MaaEnd 闪退后重试收尾不能把缺少本轮记录的日常标为完成',async t=>{
+ const f=fixture(t);
+ f.q.enqueue(['endfield']);await settle();
+ const r=f.q.run;
+ r.gameSeen=true;r.gameExitAt=new Date().toISOString();r.triggerEvidence={instanceId:'current'};
+ f.q.unknown('重启核对',r.id,true);
+ f.runtime.endfield={known:true,present:false,assistantExited:true};
+ await f.q.retryCleanup(r.id);
+ assert.equal(r.status,'failed');assert.equal(f.state.confirmations.length,0);
+});
+
+test('喵办退出后忽略仍在等待关闭助手的回调，避免再写已关闭的数据库',async t=>{
+ const f=fixture(t);
+ f.q.enqueue(['endfield']);await settle();
+ const r=f.q.run;
+ let resolve;
+ f.api.closeAssistant=()=>new Promise(done=>{resolve=done;});
+ const pending=f.q.completeAfterExit(r);
+ f.q.dispose();
+ let writes=0;f.store.save=()=>{writes++};
+ resolve({closed:true});await pending;
+ assert.equal(writes,0);assert.equal(f.state.confirmations.length,0);
+});
