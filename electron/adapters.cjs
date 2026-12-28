@@ -8,10 +8,16 @@ const ps=async(script)=> (await exec('powershell.exe',['-NoProfile','-NonInterac
 const quote=s=>"'"+s.replace(/'/g,"''")+"'";
 const jsonFile=file=>{try{return JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,''));}catch{return null;}};
 function fingerprint(file){const stat=fs.statSync(file);return crypto.createHash('sha256').update(`${file}|${stat.size}|${stat.mtimeMs}`).digest('hex');}
+function assistantShortcutPath(name,file){
+  if(name==='MaaEnd'&&path.win32.basename(file).toLowerCase()==='miao.maaendlauncher.exe'){
+    return path.win32.join(path.win32.dirname(file),'MaaEnd.exe');
+  }
+  return file;
+}
 async function discover() {
   const script=`[Console]::OutputEncoding=[Text.Encoding]::UTF8; $d=[Environment]::GetFolderPath('Desktop'); $w=New-Object -ComObject WScript.Shell; $r=@(); if(Test-Path -LiteralPath $d){Get-ChildItem -LiteralPath $d -Filter '*.lnk' -File -Depth 2 | ForEach-Object {$s=$w.CreateShortcut($_.FullName); $r+=@{name=$_.BaseName;path=$s.TargetPath}}}; ConvertTo-Json -InputObject @($r) -Compress`;
   const shortcuts=JSON.parse(await ps(script)||'[]');
-  return ['BetterGI','MAA','March7th','MaaEnd'].map((name,i)=>({id:['genshin','arknights','starrail','endfield'][i],path:shortcuts.find(s=>s.name.toLowerCase()===name.toLowerCase())?.path||''}));
+  return ['BetterGI','MAA','March7th','MaaEnd'].map((name,i)=>({id:['genshin','arknights','starrail','endfield'][i],path:assistantShortcutPath(name,shortcuts.find(s=>s.name.toLowerCase()===name.toLowerCase())?.path||'')}));
 }
 async function inspect(config) {
   const result={at:new Date().toISOString(),exists:false,version:'',profileOptions:[],notes:[],issues:[],capabilities:{launch:false,result:false,stop:false,open:true},fingerprint:''};
@@ -116,4 +122,4 @@ function readNewLogs(config, offsets) {
 function launch(config){const dir=path.dirname(config.path);if(config.id==='starrail')return spawn(path.join(dir,'m7a.exe'),[config.profile||'main','--after-finish','None','--non-interactive','--json'],{cwd:dir,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']});if(config.id==='genshin')return spawn(config.path,['startOneDragon',...(config.profile?[config.profile]:[])],{cwd:dir,windowsHide:true,shell:false,stdio:['ignore','pipe','pipe']});throw new Error('此助手需要在原界面点击开始');}
 async function stop(config){if(config.id!=='starrail')throw new Error('此助手的自动停止能力尚未验证，请在助手内停止后确认。');return exec(path.join(path.dirname(config.path),'m7a.exe'),['--control','current','stop','--json'],{cwd:path.dirname(config.path),windowsHide:true,timeout:15000});}
 async function queryActive(config){if(config.id!=='starrail')return null;const dir=path.dirname(config.path);const {stdout}=await exec(path.join(dir,'m7a.exe'),['--status'],{cwd:dir,windowsHide:true,timeout:12000,maxBuffer:2*1024*1024});return JSON.parse(stdout).active_run;}
-module.exports={inspect,discover,conflictingProcesses,logOffsets,readNewLogs,launch,stop,queryActive};
+module.exports={inspect,discover,assistantShortcutPath,conflictingProcesses,logOffsets,readNewLogs,launch,stop,queryActive};
